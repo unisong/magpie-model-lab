@@ -472,6 +472,27 @@ test("the isolated browser exports a real animated GIF from inline HTML and remo
   await gifs.close();
 });
 
+test("cancelling a relaunched Edge profile leaves a concurrent GIF export alive and cleans only its own processes", { timeout: 30000 }, async t => {
+  if (process.platform !== 'win32') { t.skip('Windows Edge required'); return; }
+  const dir = await temporary(t), first = new GIFExports({ root: join(dir, 'first') }), second = new GIFExports({ root: join(dir, 'second') });
+  const abort = new AbortController();
+  try {
+    const options = { width: 180, height: 100, durationMs: 500, fps: 4 };
+    const [cancelled, surviving] = await Promise.allSettled([
+      first.generate(animation, { ...options, signal: abort.signal, onProgress: value => { if (value.stage === 'browser-connect') abort.abort(); } }),
+      second.generate('<body style="margin:0;background:blue"></body>', options),
+    ]);
+    assert.equal(cancelled.status, 'rejected'); assert.match(cancelled.reason.message, /GIF 生成已取消/);
+    assert.equal(surviving.status, 'fulfilled', surviving.reason?.message);
+    const gif = await second.read(surviving.value.id);
+    assert.equal(imageFrames(gif).length, 2);
+    const [red, green, blue] = pixelColor(gif, imageFrames(gif)[0], 0);
+    assert.ok(red < 40 && green < 40 && blue > 200);
+    assert.deepEqual((await readdir(first.session)).filter(name => name.startsWith('browser-')), []);
+    assert.deepEqual((await readdir(second.session)).filter(name => name.startsWith('browser-')), []);
+  } finally { await first.close(); await second.close(); }
+});
+
 test("GIF rendering enforces the preview content policy while allowing inline animation scripts", { timeout: 30000 }, async t => {
   if (process.platform !== "win32") { t.skip("Windows Edge required"); return; }
   const dir = await temporary(t), gifs = new GIFExports({ root: join(dir, "gifs") });

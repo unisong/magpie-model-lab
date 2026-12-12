@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, readFile, writeFile, access, cp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const { values } = parseArgs({ options: { magpie: { type: "string" }, bun: { type: "string" }, output: { type: "string" }, seed: { type: "string" }, port: { type: "string" } } });
@@ -19,7 +19,7 @@ const fixture = join(root, "plugin");
 const data = join(config, "magpie-pelican-bench", "runs"), output = resolve(values.output);
 await mkdir(config, { recursive: true }); await mkdir(cacheHome);
 const env = { ...process.env, XDG_CONFIG_HOME: configHome, XDG_CACHE_HOME: cacheHome, MAGPIE_BUN: resolve(values.bun), MAGPIE_PELICAN_BANK_SOURCE: "" };
-const report = { at: new Date().toISOString(), magpie: resolve(values.magpie), root, data, port, drainDelayMs: 300, cases: [], paidGenerationRequests: 0 };
+const report = { at: new Date().toISOString(), magpie: resolve(values.magpie), root, data, port, cases: [], paidGenerationRequests: 0 };
 const exists = path => access(path).then(() => true, () => false);
 let command = 0;
 
@@ -40,23 +40,9 @@ try {
   await mkdir(fixture);
   await cp(join(source, "index.mjs"), join(fixture, "index.mjs"));
   await cp(join(source, "package.json"), join(fixture, "package.json"));
-  // Keep the real server and stores; delay its close to expose the host's job-object race deterministically.
-  await writeFile(join(fixture, "serve.mjs"), `
-    import { parseArgs } from "node:util";
-    import { startServer } from ${JSON.stringify(pathToFileURL(join(source, "lib", "server.mjs")).href)};
-    const { values } = parseArgs({ options: {
-      port: { type: "string" }, "data-dir": { type: "string" }, "bank-source": { type: "string" }, "parent-stdin": { type: "boolean" }
-    } });
-    const pending = startServer({ port: Number(values.port), dataDir: values["data-dir"], bankSource: values["bank-source"] });
-    let closing;
-    const close = () => closing ||= (async () => {
-      await new Promise(resolve => setTimeout(resolve, 300));
-      await (await pending).close(); process.exit(0);
-    })().catch(error => { console.error(error.message); process.exit(1); });
-    process.stdin.once("end", close); process.stdin.resume();
-    const server = await pending, port = await server.ready;
-    console.log("Model Lab http://127.0.0.1:" + port + "/");
-  `);
+  // Use the complete production service and its real host sessions.
+  await cp(join(source, "serve.mjs"), join(fixture, "serve.mjs"));
+  for (const directory of ['lib', 'ui', 'page', 'vendor']) await cp(join(source, directory), join(fixture, directory), { recursive: true });
   if (values.seed) {
     const seed = resolve(values.seed), oldOwner = join(seed, ".data-owner");
     await cp(seed, data, { recursive: true, filter: path => path !== oldOwner });
