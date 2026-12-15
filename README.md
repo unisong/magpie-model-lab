@@ -10,22 +10,24 @@
 
 ## 自维护说明
 
-本仓库（[`unisong/magpie-model-lab`](https://github.com/unisong/magpie-model-lab)）是基于原作者 [`xiaopeng66/magpie-model-lab`](https://github.com/xiaopeng66/magpie-model-lab)（MIT License）的**自维护增强版本**，因上游暂无合并与发版进度，后续将在本仓库持续维护与迭代，同时通过 [上游自动同步工作流](.github/workflows/sync-upstream.yml) 定期拉取并合并原作者的新更新。
+本仓库（[`unisong/magpie-model-lab`](https://github.com/unisong/magpie-model-lab)）最初基于 [`xiaopeng66/magpie-model-lab`](https://github.com/xiaopeng66/magpie-model-lab)（MIT License）演进而来，自 **v1.2.0** 起已转为**独立个人维护版本，不再与原上游保持同步**。
 
-- **数据目录 100% 兼容**：技术包名与数据目录继续沿用 `magpie-pelican-bench`，与原版共用历史记录、收藏计划、参数预设和参考库，可随时无损切换。
+- **数据目录 100% 兼容**：技术包名与数据目录继续沿用 `magpie-pelican-bench`，保留已有历史记录、收藏计划、参数预设和参考库，可平滑升级。
 - **本版本新增与增强能力**：
-  - **Codex 客户端身份（`默认 / Codex`）**：复用本机 Magpie 记录的 `client-shapes.json` Codex 请求头（与 Magpie 供应商菜单「以 Codex 身份测试」一致），解决限制官方编程客户端的渠道在模型实验室中报 `HTTP 403 client_not_allowed` 的问题；完整贯通鹈鹕动画、模型指纹、糖果测试、常用参数方案、自动测试计划与原条件复测。
+  - **多客户端身份（`默认 / Codex / Claude Code`）**：复用本机 Magpie 记录的 `client-shapes.json` 请求头（覆盖 Codex 与 Claude Code），解决限制官方编程客户端的渠道报 `HTTP 403 client_not_allowed` 的问题；完整贯通鹈鹕动画、模型指纹、糖果测试、常用参数方案、自动测试计划与原条件复测。
+  - **自动测试支持「模型指纹」定时巡检**：在「自动测试 → 指纹巡检」中可为模型单独配置定时指纹采样计划（含接口、服务档位、严格采样与客户端身份），每日时间格直观识别「候选一致」与「候选变动 / 路由不符」，并支持配置导入导出。
+  - **7 类单文件 HTML 能力测试场景**：在「鹈鹕动画」测试页、常用参数与自动测试中内置 7 种考察不同能力的离线单文件 HTML 基准题（鹈鹕骑车、透明机械表擒纵、玻璃生态瓶物理模拟、等距城市交通调度、四算法排序竞速仪表盘、复古黄铜太阳系仪、霓虹雨夜水面反射），仍保留自定义提示词与 GIF 导出。
+  - **防背题推理变体题集**：在「糖果测试」保留原题（答案 **21**）的同时，新增 3 道经穷举证明唯一解的变体推理题（三盒盲抽异色配对 **19**、分组钥匙配对六锁 **9**、十一环灯单灯点亮 **7**），支持单题切换或 3 题全套连测。
   - **自动跟随系统 / Magpie 宿主亮暗主题**：默认实时跟随操作系统（`prefers-color-scheme`）与 Magpie 窗口切换亮暗模式，同时支持通过右上角主题按钮或「本地设置 → 外观主题」在「跟随系统 / 固定浅色 / 固定深色」之间切换并持久化记忆。
-  - **上游自动同步与校验**：内置 GitHub Actions 每 6 小时自动检测上游更新并运行语法与核心测试后合并至 `main`。
 
 ## 功能概览
 
 | 页面 | 用来做什么 |
 | --- | --- |
-| **鹈鹕动画** | 用同一提示词生成“鹈鹕骑自行车”HTML 动画，并排比较；支持自定义提示词、重播、源码查看和 GIF 导出。 |
+| **鹈鹕动画** | 内置 7 类单文件 HTML 基准场景（默认“鹈鹕骑自行车”）并排比较；支持自定义提示词、重播、源码查看和 GIF 导出。 |
 | **模型指纹** | 每个模型采集 3 组数字样本，与参考库匹配，查看候选模型、采样进度和匹配证据。 |
-| **糖果测试** | 比较原糖果推理题的回答，标准答案为 **21**；支持重复测试、逐轮判分和分组统计。 |
-| **自动测试** | 为每个模型／账号分别设置糖果和动画计划，用成功率时间格和动画长廊跟踪每日表现。 |
+| **糖果测试** | 比较原糖果推理题（答案 **21**）及 3 道防背题变体推理题（支持单题或全套连测），支持重复测试、逐轮判分和分组统计。 |
+| **自动测试** | 为每个模型／账号分别设置糖果、指纹与动画计划，用成功率／候选一致性时间格和动画长廊跟踪每日表现。 |
 | **历史记录** | 按批次或日期回看结果，检索备注、组合筛选、保护记录、原条件复测和导出 JSON。 |
 
 指纹匹配只提供参考库范围内的证据，不能证明真实模型身份；糖果绿色表示最终数值匹配 21，不等同于完整推理验证或正式智商评分。
@@ -45,7 +47,7 @@ magpie plugin autoupdate github:unisong/magpie-model-lab on
 
 如需切回原作者上游版本，可运行 `magpie plugin add github:xiaopeng66/magpie-model-lab`（不要同时安装两个来源，以免在界面出现重复条目）。当前发布渠道为 GitHub，npm 暂未上线。
 
-也可下载发行页面中的 ZIP，核对同页 SHA-256 校验文件后解压到固定目录。在插件页添加**直接包含 `package.json` 的文件夹**，或在该目录运行 `magpie plugin add .`。Windows 安装脚本及渠道规则见发布与发现指南。[上游 Releases](https://github.com/xiaopeng66/magpie-model-lab/releases) · [发布与发现指南](docs/publishing.md)
+也可下载发行页面中的 ZIP，核对同页 SHA-256 校验文件后解压到固定目录。在插件页添加**直接包含 `package.json` 的文件夹**，或在该目录运行 `magpie plugin add .`。Windows 安装脚本及渠道规则见发布与发现指南。[GitHub Releases](https://github.com/unisong/magpie-model-lab/releases) · [发布与发现指南](docs/publishing.md)
 
 ### 第一次测试
 
@@ -151,11 +153,14 @@ bun tools/check-static.mjs
 
 ## English
 
-This repository (`unisong/magpie-model-lab`) is an actively self-maintained fork of [xiaopeng66/magpie-model-lab](https://github.com/xiaopeng66/magpie-model-lab) (MIT License) with periodic upstream syncing via GitHub Actions and full data-directory compatibility (`magpie-pelican-bench`).
+This repository (`unisong/magpie-model-lab`) originated from [xiaopeng66/magpie-model-lab](https://github.com/xiaopeng66/magpie-model-lab) (MIT License) and is now independently maintained starting from **v1.2.0** (no longer synced with the original upstream), while preserving full data-directory compatibility (`magpie-pelican-bench`).
 
 Additional enhancements maintained in this fork:
 
-- **Codex client identity (`Default / Codex`)**: reuses Magpie's live `client-shapes.json` Codex headers (matching Magpie's "Test as Codex") across animations, model fingerprints, candy tests, presets, schedules, and original-condition retests for client-restricted providers.
+- **Multi-client identity (`Default / Codex / Claude Code`)**: reuses Magpie's live `client-shapes.json` headers for Codex and Claude Code across animations, model fingerprints, candy tests, presets, schedules, and original-condition retests for client-restricted providers.
+- **Scheduled model fingerprint monitoring**: adds a dedicated Fingerprint Patrol view in Automatic Tests with per-model scheduled fingerprint plans (API, service tier, strict mode, client identity), candidate consistency / drift indicators, and config migration support.
+- **7 built-in single-file HTML benchmark scenes**: expands the Pelican Animation tab (plus presets and schedules) with 7 offline single-file HTML scenes targeting spatial motion, mechanical gearing, 2D physics, isometric traffic scheduling, sorting algorithm visualization, hierarchical orbital mechanics, and real-time neon water reflection.
+- **Anti-memorization reasoning variant suite**: keeps the original candy puzzle (answer **21**) as default and adds 3 mathematically verified exact-number logic variants (answers **19**, **9**, **7**), runnable individually or as a 3-question suite.
 - **Automatic system & host light/dark theme**: follows OS (`prefers-color-scheme`) and Magpie window theme changes in real time by default, with 3-state switching (`Auto / Light / Dark`) in the header button and Local Settings, persisted locally.
 
 Model Lab is a Magpie plugin for comparing models across your configured providers and accounts, including multiple API keys for the same model.
@@ -173,8 +178,8 @@ magpie plugin add github:unisong/magpie-model-lab
 magpie plugin autoupdate github:unisong/magpie-model-lab on
 ```
 
-Alternatively, download the ZIP and SHA-256 checksum, extract it and add the folder containing `package.json` in Magpie. No frontend build is required. [GitHub Releases](https://github.com/xiaopeng66/magpie-model-lab/releases)
+Alternatively, download the ZIP and SHA-256 checksum, extract it and add the folder containing `package.json` in Magpie. No frontend build is required. [GitHub Releases](https://github.com/unisong/magpie-model-lab/releases)
 
 Tests use your provider quota. New schedules start paused, require the plugin service to stay running, and do not catch up missed times. Results stay local and are retained for 7 days by default; protected records are skipped during cleanup. Fingerprints are reference-bank evidence, and candy scores check the final numeric answer; neither establishes model identity or a formal IQ score.
 
-See the usage guide, automation guide, and release notes for details. [Usage guide](docs/usage.md) · [Automation guide](docs/favorites-guide.md) · [Release notes](https://github.com/xiaopeng66/magpie-model-lab/releases)
+See the usage guide, automation guide, and release notes for details. [Usage guide](docs/usage.md) · [Automation guide](docs/favorites-guide.md) · [Release notes](https://github.com/unisong/magpie-model-lab/releases)

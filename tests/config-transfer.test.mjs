@@ -12,7 +12,7 @@ const transfer = await import('../lib/config-transfer.mjs').catch(() => ({}));
 async function setup(t) { const environment = await enhancementSetup(t);assert.equal(typeof transfer.ConfigTransfer,'function','Missing safe configuration transfer');const config=new transfer.ConfigTransfer({...environment});return {...environment,config}; }
 
 for (const [name, reject] of [
-  ['plan validation', ({ favorites, favorite }) => favorites.savePlan({ favoriteIds: [favorite.id], kinds: ['fingerprint'] })],
+  ['plan validation', ({ favorites, favorite }) => favorites.savePlan({ favoriteIds: [favorite.id], kinds: ['unknown'] })],
   ['settings conflict', ({ settings }) => settings.save({ expectedRevision: settings.snapshot().revision + 1, patch: { progressNotice: { enabled: false } } })],
   ['note validation', ({ annotations }) => annotations.save({ runId: randomUUID(), expectedRunRevision: 0, note: '字'.repeat(2001) })],
   ['empty submission', ({ runner }) => runner.submit({ kind: 'candy', targets: [] })],
@@ -255,4 +255,22 @@ test('ordinary pre-commit and replacement IO failures restore both files and all
     assert.equal(config.recoveryError, ''); assert.equal(favorites.recoveryError, '');
     await settings.save({ expectedRevision: settings.snapshot().revision, patch: { progressNotice: { enabled: false } } });
   }
+});
+
+test('configuration export and import preserve scheduled fingerprint plans', async t => {
+  const { favorites, config } = await setup(t);
+  const fav = await favorites.save({ modelId: 'fixture/one', fingerprint: { api: 'responses', strict: true, serviceTier: 'fast', clientIdentity: 'claude-code' } });
+  const plan = await favorites.savePlan({ favoriteIds: [fav.id], kinds: ['fingerprint'], times: ['08:30', '20:30'], days: [1, 2, 3, 4, 5], timeZone: 'Asia/Shanghai', enabled: true });
+  const doc = config.export();
+  assert.equal(doc.payload.plans.length, 1);
+  assert.equal(doc.payload.plans[0].kind, 'fingerprint');
+  await favorites.removePlan({ id: plan.id });
+  assert.equal(favorites.state.plans.length, 0);
+  const preview = await config.preview({ document: doc, choices: { targets: { 'target-1': 'overwrite' }, plans: { 'plan-1': 'overwrite' } } });
+  assert.ok(preview.token);
+  await config.apply({ token: preview.token, confirm: true });
+  assert.equal(favorites.state.plans.length, 1);
+  assert.deepEqual(favorites.state.plans[0].kinds, ['fingerprint']);
+  assert.deepEqual(favorites.state.plans[0].times, ['08:30', '20:30']);
+  assert.equal(favorites.state.plans[0].enabled, false);
 });

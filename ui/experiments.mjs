@@ -14,17 +14,18 @@ export function repeatedResultGroups(records) {
   return [...groups.values()];
 }
 
-export function createExperimentControls({ $, kind, targetCount }) {
+export function createExperimentControls({ $, kind, targetCount, questionCount = () => 1 }) {
   let enabled = false;
+  const questionsFor = () => Math.max(1, Number(questionCount()) || 1);
   const countFor = () => {
-    const count = repetitionCount({ count: Number($('repeat-count').value) }), total = targetCount() * count * (kind() === 'fingerprint' ? 3 : 1);
+    const count = repetitionCount({ count: Number($('repeat-count').value) }), total = targetCount() * count * questionsFor() * (kind() === 'fingerprint' ? 3 : 1);
     if (!Number.isSafeInteger(total)) throw new Error('本批请求数量超出可精确计算的范围，请减少目标或重复次数');
     return count;
   };
   const changed = () => {
     try {
-      const count = countFor(), targets = targetCount();
-      $('experiment-estimate').textContent = `${targets * count} 份结果 · 最多 ${targets * count * (kind() === 'fingerprint' ? 3 : 1)} 次生成请求${kind() === 'fingerprint' ? '（每份 3 次采样）' : ''}`;
+      const count = countFor(), targets = targetCount(), questions = questionsFor();
+      $('experiment-estimate').textContent = `${targets * count * questions} 份结果 · 最多 ${targets * count * questions * (kind() === 'fingerprint' ? 3 : 1)} 次生成请求${kind() === 'fingerprint' ? '（每份 3 次采样）' : ''}`;
     } catch (error) { $('experiment-estimate').textContent = error.message; }
   };
   $('repeat-count').addEventListener('input', changed);

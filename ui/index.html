@@ -37,7 +37,7 @@
   </svg>
   <main class="app">
     <header class="app-header">
-      <div class="brand"><span class="brand-mark"><img src="icon.png" width="32" height="32" alt=""></span><h1>模型实验室</h1><span id="connection" class="connection" role="status" aria-label="正在连接" title="正在连接"></span><button id="release-notes" class="header-changelog" type="button" aria-haspopup="dialog" aria-label="查看 1.1.3 更新日志" title="更新日志"><span id="header-version">v1.1.3</span><span>更新日志</span></button></div>
+      <div class="brand"><span class="brand-mark"><img src="icon.png" width="32" height="32" alt=""></span><h1>模型实验室</h1><span id="connection" class="connection" role="status" aria-label="正在连接" title="正在连接"></span><button id="release-notes" class="header-changelog" type="button" aria-haspopup="dialog" aria-label="查看 1.2.0 更新日志" title="更新日志"><span id="header-version">v1.2.0</span><span>更新日志</span></button></div>
       <div class="header-actions app-actions">
         <div class="header-run-slot"><button id="generate" class="primary" type="button"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span id="generate-label">开始生成</span></button></div>
         <button id="local-settings" class="header-settings" type="button" aria-haspopup="dialog" hidden><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>本地设置</span></button>
@@ -67,6 +67,8 @@
           <section id="parameter-card" class="setup-card" aria-labelledby="parameter-heading">
           <div class="section-heading parameter-heading"><h2 id="parameter-heading">测试设置</h2><span id="test-mode-label" class="help">鹈鹕动画</span></div>
           <div id="animation-settings">
+          <div id="prompt-template-row" class="option-row"><label for="prompt-template">测试场景</label><select id="prompt-template" aria-describedby="prompt-template-help"><option value="pelican-bicycle">鹈鹕骑自行车（默认）</option><option value="mechanical-escapement">透明机械表擒纵机构</option><option value="fluid-terrarium">玻璃生态瓶与重力水珠</option><option value="isometric-traffic">等距微缩城市交通路口</option><option value="sorting-symphony">四算法排序竞速仪表盘</option><option value="solar-orrery">复古黄铜太阳系仪</option><option value="neon-rain-reflection">霓虹雨夜街景与水面反射</option><option value="custom">自定义提示词</option></select></div>
+          <p id="prompt-template-help" class="help">考察：空间造型、骨骼连杆与循环骑行动作</p>
           <div class="prompt-heading"><button id="edit-prompt" class="disclosure-row" type="button" aria-label="编辑提示词" aria-expanded="false" aria-controls="prompt-editor"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg><span id="prompt-toggle-label">提示词</span><span id="prompt-summary" class="help">默认</span><svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button></div>
           <div id="prompt-editor" hidden>
             <label for="prompt" class="sr-only">测试提示词</label><textarea id="prompt" rows="4" maxlength="12000"></textarea>
@@ -78,9 +80,9 @@
             <p id="fingerprint-unavailable" class="help" hidden>重新开启插件以加载指纹检测功能</p>
             <details class="settings-details"><summary class="disclosure-row"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>参考库详情</span><svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary><div class="settings-content"><p id="bank-meta" class="help">首次检测前自动下载，也可点击更新。</p><p class="help fingerprint-explainer">候选表示回答更接近哪些参考模型；库内概率不能证明模型身份。</p></div></details>
           </div>
-          <div id="candy-settings" hidden><details class="settings-details"><summary class="disclosure-row"><svg class="icon" aria-hidden="true"><use href="#i-candy"/></svg><span>糖果题面</span><svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary><div class="settings-content"><p id="candy-version" class="help">可选形状版 v1</p><pre id="candy-prompt" class="candy-prompt"></pre><p id="candy-grading-hint" class="help">绿：最终答案 21；红：其他明确答案。数字匹配不代表推理已核验。</p><a id="candy-source" href="https://aidowngrade.com/zh/m/apples" target="_blank" rel="noreferrer" class="help">题目来源</a></div></details></div>
-          <div id="client-identity-row" class="option-row"><label for="client-identity">客户端身份</label><select id="client-identity" aria-describedby="client-identity-help"><option value="default">默认</option><option value="codex">Codex</option></select></div>
-          <p id="client-identity-help" class="help" hidden>复用 Magpie 的 Codex 身份头（同供应商“以 Codex 身份测试”），适用限制客户端渠道。</p>
+          <div id="candy-settings" hidden><div id="candy-question-row" class="option-row"><label for="candy-question">推理题目</label><select id="candy-question" aria-describedby="candy-question-help"><option value="shape-choice">原糖果题：可选形状的糖果（默认）</option><option value="logic-variants:triple-box-pairing">变体 1：三盒盲抽异色配对</option><option value="logic-variants:grouped-key-locks">变体 2：分组钥匙配对六锁</option><option value="logic-variants:ring-lamp-toggle">变体 3：十一环灯单灯点亮</option><option value="logic-variants:*">变体全套连测（3 题连跑）</option></select></div><p id="candy-question-help" class="help">考察：双形状自适应摸取最坏情况博弈</p><details class="settings-details"><summary class="disclosure-row"><svg class="icon" aria-hidden="true"><use href="#i-candy"/></svg><span>糖果题面</span><svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary><div class="settings-content"><p id="candy-version" class="help">可选形状版 v1</p><pre id="candy-prompt" class="candy-prompt"></pre><p id="candy-grading-hint" class="help">绿：最终答案 21；红：其他明确答案。数字匹配不代表推理已核验。</p><a id="candy-source" href="https://aidowngrade.com/zh/m/apples" target="_blank" rel="noreferrer" class="help">题目来源</a></div></details></div>
+          <div id="client-identity-row" class="option-row"><label for="client-identity">客户端身份</label><select id="client-identity" aria-describedby="client-identity-help"><option value="default">默认</option><option value="codex">Codex</option><option value="claude-code">Claude Code</option></select></div>
+          <p id="client-identity-help" class="help" hidden>复用 Magpie 的 Codex 身份头（同供应商“以 Codex 身份测试”），适用限制 Codex 客户端渠道。</p>
           <details id="advanced-settings" class="settings-details"><summary class="disclosure-row"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>高级设置</span><svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
             <div class="settings-content"><div class="settings-fields">
             <div class="settings-field"><div class="token-row"><label for="max-tokens">输出上限</label><div><input id="max-tokens" type="number" min="0" step="1" value="64000" aria-describedby="max-tokens-help"><span>Token</span></div></div>
@@ -94,7 +96,7 @@
             <div id="experiment-controls" class="phase-settings-group phase-experiment-settings" hidden>
               <div class="settings-field"><div class="token-row"><label for="repeat-count">重复测试</label><div><input id="repeat-count" type="number" min="1" step="1" value="1" aria-describedby="repeat-help"><span>轮</span></div></div>
               <p id="repeat-help" class="help">输入正整数，不设轮数上限。每个模型与账号组合执行指定轮数，结果按组合连续排列。</p></div>
-              <p class="help">自动计划每个时刻执行一次；糖果计划使用原糖果题。</p>
+              <p class="help">自动计划每个时刻执行一次；支持糖果、指纹与动画计划。</p>
             </div>
             <div id="fp-options" class="fp-options" hidden>
               <div class="option-row"><label for="fp-api">请求接口</label><select id="fp-api"><option value="auto">自动</option><option value="responses">Responses</option><option value="chat_completions">Chat</option><option value="messages">Messages</option></select></div>
@@ -112,7 +114,7 @@
               <button id="manage-presets" type="button" aria-haspopup="dialog" hidden>添加 / 编辑方案</button>
             </div>
             <details id="plugin-location" class="settings-details" hidden><summary>插件加载路径</summary><p id="plugin-dir" class="path"></p></details>
-            <p class="advanced-meta">Model Lab <span id="version">1.1.3</span></p></div>
+            <p class="advanced-meta">Model Lab <span id="version">1.2.0</span></p></div>
           </details>
           <p id="experiment-estimate" class="help phase-estimate" role="status" hidden></p>
           </section>
@@ -142,11 +144,11 @@
         </section>
         <section id="favorites-panel" class="view-panel favorites-panel" role="tabpanel" aria-labelledby="favorites-tab" hidden>
           <div class="favorites-heading"><div class="section-heading"><h2>自动测试</h2><span id="favorite-count" class="count">0</span></div><div class="header-actions"><button id="favorite-manage" type="button"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>管理模型</button><button id="favorite-add" type="button"><svg class="icon" aria-hidden="true"><use href="#i-star"/></svg>添加模型</button></div></div>
-          <div class="favorite-toolbar"><div class="segments" role="group" aria-label="自动测试类型"><button id="favorite-candy" type="button" aria-pressed="true">糖果概览</button><button id="favorite-pelican" type="button" aria-pressed="false">动画长廊</button></div><div class="favorite-filters"><label for="favorite-provider" class="sr-only">筛选供应商</label><select id="favorite-provider"><option value="">全部供应商</option></select></div></div>
+          <div class="favorite-toolbar"><div class="segments" role="group" aria-label="自动测试类型"><button id="favorite-candy" type="button" aria-pressed="true">糖果概览</button><button id="favorite-fingerprint" type="button" aria-pressed="false">指纹巡检</button><button id="favorite-pelican" type="button" aria-pressed="false">动画长廊</button></div><div class="favorite-filters"><label for="favorite-provider" class="sr-only">筛选供应商</label><select id="favorite-provider"><option value="">全部供应商</option></select></div></div>
           <div id="gallery-navigation" class="gallery-navigation" hidden><span class="help">按模型查看时段结果</span><div class="segments" role="group" aria-label="动画时段"><button id="gallery-earlier" type="button" aria-pressed="false">较早时段</button><button id="gallery-now" type="button" aria-pressed="false">当前时段</button><button id="gallery-newer" type="button" aria-pressed="false">较新时段</button></div></div>
           <p id="favorite-status" class="help favorite-status" role="status" hidden></p>
-          <div id="favorite-card-legend" class="status-legend favorite-global-legend"><span><i class="legend-match"></i>答案匹配</span><span><i class="legend-mismatch"></i>答案不匹配</span><span><i class="legend-failure"></i>失败 / 中断</span><span><i class="legend-pending"></i>待运行</span><span><i class="legend-not-run"></i>已暂停 / 已错过 / 已跳过</span></div>
-          <div id="favorite-scroll" class="preview-scroll" role="region" aria-label="自动测试结果" tabindex="0"><div id="favorite-candy-grid" class="favorite-candy-grid"></div><div id="favorite-results" class="animation-gallery" hidden></div><div id="favorite-empty" class="favorite-empty" hidden><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><h3>让常用模型按时测试</h3><p class="help">添加模型，分别设置糖果与动画计划。</p><button id="favorite-empty-add" type="button">添加模型</button></div></div>
+          <div id="favorite-card-legend" class="status-legend favorite-global-legend"><span><i class="legend-match"></i><span id="favorite-legend-match">答案匹配</span></span><span><i class="legend-mismatch"></i><span id="favorite-legend-mismatch">答案不匹配</span></span><span><i class="legend-failure"></i>失败 / 中断</span><span><i class="legend-pending"></i>待运行</span><span><i class="legend-not-run"></i>已暂停 / 已错过 / 已跳过</span></div>
+          <div id="favorite-scroll" class="preview-scroll" role="region" aria-label="自动测试结果" tabindex="0"><div id="favorite-candy-grid" class="favorite-candy-grid"></div><div id="favorite-results" class="animation-gallery" hidden></div><div id="favorite-empty" class="favorite-empty" hidden><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><h3>让常用模型按时测试</h3><p class="help">添加模型，分别设置糖果、指纹与动画计划。</p><button id="favorite-empty-add" type="button">添加模型</button></div></div>
           <div class="favorite-pagination"><span id="favorite-page-info" class="help"></span><div><button id="favorite-prev" class="quiet" type="button">上一页</button><button id="favorite-next" class="quiet" type="button">下一页</button></div></div>
         </section>
         <section id="history-panel" class="view-panel history-panel" role="tabpanel" aria-labelledby="history-tab" hidden>

@@ -68,7 +68,7 @@ test("automatic candy shows generating before any verdict and exactly the planne
   assert.equal(slots.length, 3); assert.equal(slots[0].dataset.verdict, "running");
   assert.equal(slots[1].dataset.verdict, "waiting"); assert.equal(find(ui, grid, "1 次未判定"), undefined);
   assert.equal(ui.elements.get("generate").hidden, true);
-  assert.equal(ui.elements.has("favorite-run"), false); assert.equal(ui.elements.has("favorite-fingerprint"), false);
+  assert.equal(ui.elements.has("favorite-run"), false); assert.equal(ui.elements.has("favorite-fingerprint"), true);
   assert.equal(ui.descendants(grid, "input").length, 0);
   await slots[0].fire("click"); assert.ok(find(ui, drawer(ui), "生成中"));
 });

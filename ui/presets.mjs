@@ -1,5 +1,6 @@
 import { normalizeParameters, parameterDefaults, generationTimeoutFromSeconds } from '../lib/test-parameters.mjs';
-import { CLIENT_IDENTITY_CHOICES } from '../lib/client-identity.mjs';
+import { CLIENT_IDENTITY_CHOICES, readClientIdentity } from '../lib/client-identity.mjs';
+import { PROMPT_TEMPLATE_CHOICES, findPromptTemplate, matchPromptTemplate } from '../lib/prompt-templates.mjs';
 
 export function createPresetManager({ document, $, settingsUI, openDrawer, closeDrawer, confirmAction, getKind, models, defaultPrompt }) {
   let panel = null;
@@ -23,8 +24,23 @@ export function createPresetManager({ document, $, settingsUI, openDrawer, close
       const row = node('div', undefined, 'phase-preset-number'); field(row, label, input, accessible); row.append(node('p', `单位：${unit}；0 = 不设${timeout ? '超时' : label.includes('输出') ? '输出上限' : '并行上限'}`, 'help')); parameters.append(row); fields.push(input); return input;
     };
     const timeout = numberField('生成超时', '方案生成超时', '秒', true), tokens = numberField('输出上限', '方案输出上限', 'Token'), concurrency = numberField('每批并行数', '方案每批并行数', '个');
-    let prompt, api, tier, strict, identity;
-    if (kind === 'pelican') { prompt = node('textarea'); prompt.rows = 4; prompt.maxLength = 12000; field(content, '动画提示词', prompt, '方案动画提示词'); fields.push(prompt); }
+    let prompt, promptTemplate, api, tier, strict, identity;
+    if (kind === 'pelican') {
+      promptTemplate = node('select');
+      for (const [value, labelText] of [...PROMPT_TEMPLATE_CHOICES, ['custom', '自定义提示词']]) option(promptTemplate, value, labelText);
+      field(content, '载入内置场景', promptTemplate, '方案测试场景');
+      prompt = node('textarea'); prompt.rows = 4; prompt.maxLength = 12000; field(content, '动画提示词', prompt, '方案动画提示词');
+      promptTemplate.addEventListener('change', () => {
+        const picked = findPromptTemplate(promptTemplate.value);
+        if (picked) prompt.value = picked.id === 'pelican-bicycle' ? defaultPrompt() : picked.prompt;
+        changed();
+      });
+      prompt.addEventListener('input', () => {
+        const matched = matchPromptTemplate(prompt.value, defaultPrompt());
+        promptTemplate.value = matched ? matched.id : 'custom';
+      });
+      fields.push(promptTemplate, prompt);
+    }
     const apiOptions = select => { for (const [value, text] of [['auto', '自动匹配模型'], ['responses', 'Responses'], ['chat_completions', 'Chat Completions'], ['messages', 'Messages']]) option(select, value, text); };
     const identityOptions = select => { for (const [value, text] of CLIENT_IDENTITY_CHOICES) option(select, value, text); };
     identity = node('select'); identityOptions(identity);
@@ -66,13 +82,20 @@ export function createPresetManager({ document, $, settingsUI, openDrawer, close
       for (const row of effortRows) { if (!row.model.value || Object.hasOwn(effortByModel, row.model.value)) throw new Error('思考档位需选择模型，同一模型只能设置一次'); effortByModel[row.model.value] = row.effort.value; }
       return normalizeParameters(kind, { timeoutMs: milliseconds, maxTokens: numeric(tokens, '输出上限'), concurrency: numeric(concurrency, '每批并行数'),
         ...(prompt ? { prompt: prompt.value } : {}), ...(api ? { api: api.value, ...(tier ? { serviceTier: tier.value, strict: strict.checked } : {}) } : {}),
-        ...(identity?.value === 'codex' ? { clientIdentity: 'codex' } : {}),
+        ...(identity?.value && identity.value !== 'default' ? { clientIdentity: identity.value } : {}),
         ...(hasEffortMap || effortRows.length ? { effortByModel } : {}) }, { defaultPrompt: defaultPrompt() });
     };
     const writeParameters = value => {
       timeout.value = String(value.timeoutMs / 1000); tokens.value = String(value.maxTokens); concurrency.value = String(value.concurrency);
-      if (prompt) prompt.value = value.prompt; if (api) api.value = value.api; if (tier) { tier.value = value.serviceTier; strict.checked = value.strict; }
-      if (identity) identity.value = value.clientIdentity === 'codex' ? 'codex' : 'default';
+      if (prompt) {
+        prompt.value = value.prompt;
+        if (promptTemplate) {
+          const matched = matchPromptTemplate(value.prompt, defaultPrompt());
+          promptTemplate.value = matched ? matched.id : 'custom';
+        }
+      }
+      if (api) api.value = value.api; if (tier) { tier.value = value.serviceTier; strict.checked = value.strict; }
+      if (identity) identity.value = readClientIdentity(value);
       effortList.replaceChildren(); effortRows.length = 0; hasEffortMap = Object.hasOwn(value, 'effortByModel'); for (const [id, effort] of Object.entries(value.effortByModel || {})) addEffort(id, effort);
       for (const input of fields) input.removeAttribute('aria-invalid');
     };

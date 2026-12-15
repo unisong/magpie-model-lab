@@ -9,6 +9,8 @@ import { RunStore } from "../lib/store.mjs";
 import { Favorites } from "../lib/favorites.mjs";
 import * as scheduling from "../lib/scheduler.mjs";
 import { temporary, fakeGateway, waitFor, FIXTURE_HTML } from "./helpers.mjs";
+import { FingerprintBank } from "../lib/fingerprint-bank.mjs";
+import { fingerprintGateway, referenceFixture } from "./fingerprint-helpers.mjs";
 
 async function setup(t, handler) {
   const dir = await temporary(t), upstream = await fakeGateway(t, handler || (({ complete }) => complete("最终答案：21")));
@@ -24,7 +26,14 @@ test("plans belong to exactly one model and one supported automatic test, with n
   const { favorites, one, two } = await setup(t);
   await assert.rejects(favorites.savePlan({ ...config, favoriteIds: [one.id, two.id], kinds: ["candy"] }), /一个模型/);
   await assert.rejects(favorites.savePlan({ ...config, favoriteIds: [one.id], kinds: ["candy", "pelican"] }), /一种测试/);
-  await assert.rejects(favorites.savePlan({ ...config, favoriteIds: [one.id], kinds: ["fingerprint"] }), /糖果.*动画/);
+  await assert.rejects(favorites.savePlan({ ...config, favoriteIds: [one.id], kinds: ["unknown"] }), /测试类型/);
+  const fpPlan = await favorites.savePlan({ ...config, favoriteIds: [one.id], kinds: ["fingerprint"], parameters: { api: "responses", strict: true, serviceTier: "fast", clientIdentity: "claude-code" } });
+  assert.equal(fpPlan.kinds[0], "fingerprint");
+  assert.equal(favorites.snapshot().favorites.find(f => f.id === one.id).fingerprint.api, "responses");
+  assert.equal(favorites.snapshot().favorites.find(f => f.id === one.id).fingerprint.strict, true);
+  assert.equal(favorites.snapshot().favorites.find(f => f.id === one.id).fingerprint.serviceTier, "fast");
+  assert.equal(favorites.snapshot().favorites.find(f => f.id === one.id).fingerprint.clientIdentity, "claude-code");
+  await assert.rejects(favorites.savePlan({ ...config, favoriteIds: [one.id], kinds: ["fingerprint"] }), /已存在/);
   const first = await favorites.savePlan({ ...config, favoriteIds: [one.id], kinds: ["candy"], enabled: true });
   await assert.rejects(favorites.savePlan({ ...config, favoriteIds: [one.id], kinds: ["candy"] }), /已存在/);
   const second = await favorites.savePlan({ ...config, favoriteIds: [two.id], kinds: ["candy"], times: ["10:00"], enabled: true });
@@ -119,4 +128,33 @@ test("migration splits enabled legacy combinations into independent candy and an
   assert.equal(migrated.state.plans.length, 4); assert.ok(migrated.state.plans.every(p => p.enabled));
   assert.deepEqual(migrated.state.favorites.map(f => f.maxTokens), [32000, 0]);
   assert.equal(new Set(migrated.state.plans.map(p => `${p.favoriteIds[0]}:${p.kinds[0]}`)).size, 4);
+});
+
+test("scheduled fingerprint plans run 3 samples per slot, index results, and survive restart", async t => {
+  const dir = await temporary(t);
+  const upstream = await fingerprintGateway(t, { bank: referenceFixture("auto-fp", true) });
+  const store = new RunStore(join(dir, "runs")); await store.init();
+  const bank = new FingerprintBank({ dir: join(dir, "bank"), source: upstream.url + "/data/" }); await bank.init();
+  const runner = new Runner({ store, bank, gateway: new Gateway({ url: upstream.url }) });
+  const favorites = new Favorites({ dir: join(dir, "runs"), runner }); await favorites.init();
+  t.after(async () => { await favorites.close(); await runner.close(); await bank.close(); });
+
+  const fav = await favorites.save({ modelId: "fixture/chat", fingerprint: { api: "auto", strict: false, serviceTier: "default" } });
+  const start = new Date(); start.setUTCDate(start.getUTCDate() + 1); start.setUTCHours(9, 0, 0, 0);
+  const plan = await favorites.savePlan({ ...config, timeZone: "UTC", favoriteIds: [fav.id], kinds: ["fingerprint"], times: ["09:00"], enabled: true });
+  const scheduler = new scheduling.Scheduler(favorites, () => new Date(start.getTime() - 60000)); t.after(() => scheduler.close());
+  await scheduler.tick(start);
+  await waitFor(() => runner.list().length === 1 && runner.list()[0].status === "completed", 15000);
+  assert.equal(upstream.seen.requests.length, 3);
+  const run = runner.list()[0];
+  assert.equal(run.kind, "fingerprint");
+  assert.equal(run.source, "automatic");
+  assert.equal(favorites.snapshot(start).plans.find(p => p.id === plan.id).today.slots[0].runId, run.id);
+
+  // Restart and verify slot result reuse and plan persistence
+  const reloadedStore = new RunStore(join(dir, "runs")); await reloadedStore.init();
+  const reloadedRunner = new Runner({ store: reloadedStore, bank, gateway: new Gateway({ url: upstream.url }) });
+  const reloaded = new Favorites({ dir: join(dir, "runs"), runner: reloadedRunner }); await reloaded.init();
+  t.after(async () => { await reloaded.close(); await reloadedRunner.close(); });
+  assert.equal(reloaded.snapshot(start).plans.find(p => p.id === plan.id).today.slots[0].runId, run.id);
 });

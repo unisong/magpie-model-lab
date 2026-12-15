@@ -29,6 +29,12 @@ test("resolveClientIdentityHeaders reads client-shapes.json, blocks unsafe heade
   assert.match(fallback["user-agent"], /^Codex Desktop\//);
   assert.equal(fallback.session_id, "sess-fallback");
 
+  const claudeFallback = await resolveClientIdentityHeaders("claude-code", { configDir: dir, session: "sess-claude" });
+  assert.match(claudeFallback["user-agent"], /^claude-cli\//);
+  assert.equal(claudeFallback["x-app"], "cli");
+  assert.equal(claudeFallback["anthropic-version"], "2023-06-01");
+  assert.equal(claudeFallback.session_id, undefined, "Claude Code identity must not inject Codex session_id");
+
   await writeFile(join(dir, "client-shapes.json"), JSON.stringify({
     codex: {
       Originator: ["Codex Desktop"],
@@ -38,6 +44,15 @@ test("resolveClientIdentityHeaders reads client-shapes.json, blocks unsafe heade
       Authorization: ["Bearer should-never-pass"],
       "X-Magpie-Account": ["evil-override"],
       "X-Bad-Value": ["line1\r\nEvil: 1"],
+    },
+    "claude-code": {
+      "Anthropic-Dangerous-Direct-Browser-Access": ["true"],
+      "Anthropic-Version": ["2023-06-01"],
+      "User-Agent": ["claude-cli/2.1.337 (external, cli)"],
+      "X-App": ["cli"],
+      "X-Stainless-Os": ["Windows"],
+      "X-Api-Key": ["sk-should-never-pass"],
+      "X-Magpie-Session": ["evil-session"],
     },
   }));
   const loaded = await resolveClientIdentityHeaders("codex", { configDir: dir, session: "sess-live" });
@@ -49,6 +64,15 @@ test("resolveClientIdentityHeaders reads client-shapes.json, blocks unsafe heade
   assert.equal(loaded.authorization, undefined);
   assert.equal(loaded["x-magpie-account"], undefined);
   assert.equal(loaded["x-bad-value"], undefined);
+
+  const loadedClaude = await resolveClientIdentityHeaders("claude-code", { configDir: dir, session: "sess-claude-live" });
+  assert.equal(loadedClaude["user-agent"], "claude-cli/2.1.337 (external, cli)");
+  assert.equal(loadedClaude["x-app"], "cli");
+  assert.equal(loadedClaude["x-stainless-os"], "Windows");
+  assert.equal(loadedClaude["anthropic-dangerous-direct-browser-access"], "true");
+  assert.equal(loadedClaude.session_id, undefined);
+  assert.equal(loadedClaude["x-api-key"], undefined);
+  assert.equal(loadedClaude["x-magpie-session"], undefined);
 });
 
 test("Gateway.generate and sampleFingerprint replace user-agent cleanly without duplication when clientIdentity is codex", async t => {
@@ -117,6 +141,9 @@ test("normalizeParameters canonicalizes default clientIdentity by omission and p
   });
   assert.deepEqual(normalizeParameters("candy", { maxTokens: 0, timeoutMs: 0, concurrency: 0, clientIdentity: "codex" }), {
     maxTokens: 0, timeoutMs: 0, concurrency: 0, api: "auto", clientIdentity: "codex",
+  });
+  assert.deepEqual(normalizeParameters("candy", { maxTokens: 0, timeoutMs: 0, concurrency: 0, clientIdentity: "claude-code" }), {
+    maxTokens: 0, timeoutMs: 0, concurrency: 0, api: "auto", clientIdentity: "claude-code",
   });
   assert.throws(() => normalizeParameters("pelican", { clientIdentity: "claude" }), error => error.status === 400);
 });
@@ -241,4 +268,71 @@ test("UI client-identity control omits default and sends codex across pelican, f
   await ui.elements.get("generate").fire("click");
   assert.equal(created.at(-1).kind, "candy");
   assert.equal(created.at(-1).clientIdentity, "codex");
+
+  // Switching to claude-code updates help text and sends clientIdentity: "claude-code"
+  ui.elements.get("client-identity").value = "claude-code";
+  await ui.elements.get("client-identity").fire("change");
+  assert.equal(ui.elements.get("client-identity-help").hidden, false);
+  assert.match(ui.elements.get("client-identity-help").textContent, /Claude Code/);
+  await ui.elements.get("generate").fire("click");
+  assert.equal(created.at(-1).clientIdentity, "claude-code");
+});
+
+test("claude-code clientIdentity works end-to-end across Gateway, sampleFingerprint, Runner, Retest, Comparison, and ConfigTransfer", async t => {
+  const configDir = await temporary(t);
+  const claudeUA = "claude-cli/2.1.337 (external, cli)";
+  await writeFile(join(configDir, "client-shapes.json"), JSON.stringify({
+    "claude-code": {
+      "Anthropic-Dangerous-Direct-Browser-Access": ["true"],
+      "Anthropic-Version": ["2023-06-01"],
+      "User-Agent": [claudeUA],
+      "X-App": ["cli"],
+      "X-Stainless-Os": ["Windows"],
+    },
+  }));
+  const upstream = await fingerprintGateway(t, {
+    handler: ({ payload, complete }) => {
+      const prompt = payload.messages?.[0]?.content || payload.input?.[0]?.content || "";
+      complete(prompt.includes("不放回") ? "最终答案：21" : numberReply(320));
+    },
+  });
+  const dir = await temporary(t);
+  const store = new RunStore(dir); await store.init();
+  const gateway = new Gateway({ url: upstream.url, configDir });
+  const runner = new Runner({ store, gateway });
+  t.after(async () => { await runner.close(); });
+
+  const [created] = await runner.submit({ kind: "candy", maxTokens: 128, clientIdentity: "claude-code", models: [{ id: "fixture/chat", effort: "" }] });
+  await waitFor(() => runner.get(created.id).status === "completed");
+  const finished = runner.get(created.id);
+  assert.equal(finished.clientIdentity, "claude-code");
+  const genHeaders = upstream.seen.requests.at(-1).headers;
+  assert.equal(genHeaders["user-agent"], claudeUA);
+  assert.equal(genHeaders["x-app"], "cli");
+  assert.equal(genHeaders.session_id, undefined);
+
+  const catalogModel = (await runner.models()).find(m => m.id === "fixture/chat");
+  assert.equal(originalConditions(finished, catalogModel).clientIdentity, "claude-code");
+  assert.equal(conditionProfile(finished).clientIdentity, "claude-code");
+  assert.notEqual(conditionProfile(finished).clientIdentity, conditionProfile({ ...finished, clientIdentity: "codex" }).clientIdentity);
+
+  await sampleFingerprint(
+    gateway,
+    { model: "fixture/responses", api: "messages", effort: "", maxTokens: 1024, strict: false, serviceTier: "default", account: "", clientIdentity: "claude-code" },
+    { prompt: "list 320 numbers", expected_count: 320 },
+  );
+  const fpHeaders = upstream.seen.requests.at(-1).headers;
+  assert.equal(fpHeaders["user-agent"], claudeUA);
+  assert.equal(fpHeaders["x-app"], "cli");
+  assert.equal(fpHeaders.session_id, undefined);
+
+  const env = await enhancementSetup(t), config = new ConfigTransfer(env);
+  await env.favorites.save({ modelId: "fixture/one", clientIdentities: { pelican: "claude-code", candy: "codex" }, fingerprint: { clientIdentity: "claude-code" } });
+  const doc = config.export();
+  assert.deepEqual(doc.payload.favorites[0].parameters.clientIdentities, { pelican: "claude-code", candy: "codex" });
+  assert.equal(doc.payload.favorites[0].fingerprint.clientIdentity, "claude-code");
+  const preview = await config.preview({ document: doc, choices: { targets: { "target-1": "overwrite" } } });
+  await config.apply({ token: preview.token, confirm: true });
+  assert.deepEqual(env.favorites.state.favorites[0].clientIdentities, { pelican: "claude-code", candy: "codex" });
+  assert.equal(env.favorites.state.favorites[0].fingerprint.clientIdentity, "claude-code");
 });

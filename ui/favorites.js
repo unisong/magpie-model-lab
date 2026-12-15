@@ -1,9 +1,10 @@
 /* Shared favorites use the same saved runs and preview components as the test pages. */
 "use strict";
-globalThis.createFavoritesUI = function ({ $, node, text, button, iconButton, api, models, runs, modelLabel, active, makeUsage, renderUsage, mount, openResultDetail, confirmAction, isVisible, initialKind, rememberView, accountLabel = () => '', onAccountTarget, parseTimeoutSeconds, API_LABELS, resolveApi, apiSelectionText, CLIENT_IDENTITY_CHOICES = [['default', '默认'], ['codex', 'Codex']] }) {
+globalThis.createFavoritesUI = function ({ $, node, text, button, iconButton, api, models, runs, modelLabel, active, makeUsage, renderUsage, mount, openResultDetail, confirmAction, isVisible, initialKind, rememberView, accountLabel = () => '', onAccountTarget, parseTimeoutSeconds, API_LABELS, resolveApi, apiSelectionText, CLIENT_IDENTITY_CHOICES = [['default', '默认'], ['codex', 'Codex'], ['claude-code', 'Claude Code']], PROMPT_TEMPLATES = [], defaultPrompt = () => '' }) {
   const apiChoices = Object.entries(API_LABELS), identityChoices = CLIENT_IDENTITY_CHOICES;
-  const labels = { candy: "糖果", pelican: "动画" }, candyCards = new Map(), animationRows = new Map(), pendingActions = new WeakSet(), pendingPlans = new Set();
-  let state = { favorites: [], plans: [], enabled: true, concurrency: 3 }, supported = false, kind = initialKind === "pelican" ? "pelican" : "candy", page = 0, opener = null, drawerVersion = 0, refreshTask = null, refreshAgain = false;
+  const tierChoices = [["default", "默认"], ["flex", "Flex"], ["fast", "Fast"], ["ultrafast", "Ultrafast"]];
+  const labels = { candy: "糖果", fingerprint: "指纹", pelican: "动画" }, candyCards = new Map(), animationRows = new Map(), pendingActions = new WeakSet(), pendingPlans = new Set();
+  let state = { favorites: [], plans: [], enabled: true, concurrency: 3 }, supported = false, kind = ["pelican", "fingerprint"].includes(initialKind) ? initialKind : "candy", page = 0, opener = null, drawerVersion = 0, refreshTask = null, refreshAgain = false;
   let fieldNumber = 0, disposeDrawer = null, feedbackTimer;
   let batchExportQueue = Promise.resolve();
   const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body) });
@@ -28,6 +29,41 @@ globalThis.createFavoritesUI = function ({ $, node, text, button, iconButton, ap
   };
   const verdictOf = run => run.status === "completed" ? run.candy?.verdict || "review" : "incomplete";
   const verdictLabel = run => active(run) ? run.status === "running" ? "生成中" : "排队中" : ({ match: "答案 21", mismatch: `答案 ${run.candy?.answer}`, review: "待复核", incomplete: ({ error: "请求失败", cancelled: "已取消", interrupted: "已中断", truncated: "已截断" })[run.status] || "未完成" })[verdictOf(run)];
+  const fpPrediction = run => run?.fingerprint?.prediction || run?.analysis?.results?.[0]?.display_name || run?.analysis?.results?.[0]?.model || "";
+  const fpMismatch = run => Boolean(run?.fingerprint?.mismatch || run?.routing?.verification === "mismatch");
+  function primaryFpCandidate(records) {
+    const counts = new Map();
+    for (const run of records) {
+      if (run?.status !== "completed" || fpMismatch(run)) continue;
+      const name = fpPrediction(run);
+      if (name) counts.set(name, (counts.get(name) || 0) + 1);
+    }
+    let best = "", bestCount = 0;
+    for (const [name, count] of counts) if (count > bestCount) { best = name; bestCount = count; }
+    return best;
+  }
+  function fpVerdictOf(run, primary) {
+    if (fpMismatch(run)) return "mismatch";
+    if (run.status === "completed") {
+      const name = fpPrediction(run);
+      if (!name) return "review";
+      return primary && name !== primary ? "mismatch" : "match";
+    }
+    if (run.status === "invalid") return "review";
+    return "incomplete";
+  }
+  function fpVerdictLabel(run, primary) {
+    if (active(run)) return run.status === "running" ? "采样中" : "排队中";
+    if (fpMismatch(run)) return "路由不符";
+    if (run.status === "completed") {
+      const name = fpPrediction(run);
+      if (!name) return "未识别候选";
+      const pct = Number.isFinite(run.fingerprint?.probability) ? ` (${Math.round(run.fingerprint.probability * 100)}%)` : "";
+      return primary && name !== primary ? `候选变动 · ${name}${pct}` : `${name}${pct}`;
+    }
+    if (run.status === "invalid") return "无法评分";
+    return ({ error: "检测失败", cancelled: "已取消", interrupted: "已中断", truncated: "已截断" })[run.status] || "未完成";
+  }
   const planOf = favorite => state.plans.find(plan => plan.favoriteIds[0] === favorite.id && plan.kinds[0] === kind);
   const phaseLabel = { waiting: "待运行", paused: "已暂停", missed: "已错过", skipped: "已跳过", started: "结果已清理", error: "请求失败" };
   function animationTarget(slots, now = Date.now()) {
@@ -35,11 +71,16 @@ globalThis.createFavoritesUI = function ({ $, node, text, button, iconButton, ap
     return scheduled.find(slot => Date.parse(slot.at) <= now) || scheduled.at(-1) || slots.find(slot => slot.run) || slots[0];
   }
   function recordsFor(favorite, plan, indexed) {
-    return (plan?.today?.slots || []).map(slot => {
+    const raw = (plan?.today?.slots || []).map(slot => {
       const candidate = (slot.runId ? runs.get(slot.runId) : null) || indexed.get(slot.key);
       const run = candidate?.favoriteId === favorite.id && candidate.kind === kind ? candidate : null;
-      return { ...slot, run, verdict: run ? active(run) ? run.status : verdictOf(run) : slot.state,
-        labelText: `${slot.label} · ${run ? verdictLabel(run) : phaseLabel[slot.state] || "待运行"}${slot.reason ? ` · ${slot.reason}` : ""}` };
+      return { slot, run };
+    });
+    const primary = kind === "fingerprint" ? primaryFpCandidate(raw.map(item => item.run).filter(Boolean)) : "";
+    return raw.map(({ slot, run }) => {
+      const verdict = run ? active(run) ? run.status : kind === "fingerprint" ? fpVerdictOf(run, primary) : verdictOf(run) : slot.state;
+      const desc = run ? (kind === "fingerprint" ? fpVerdictLabel(run, primary) : verdictLabel(run)) : phaseLabel[slot.state] || "待运行";
+      return { ...slot, run, verdict, labelText: `${slot.label} · ${desc}${slot.reason ? ` · ${slot.reason}` : ""}` };
     });
   }
 
@@ -128,17 +169,17 @@ globalThis.createFavoritesUI = function ({ $, node, text, button, iconButton, ap
   }
   function cardHeading(favorite) {
     const header = node("div", "favorite-card-header"), names = node("div", "card-model"), title = node("h3", "", titleOf(favorite));
-    const provider = node("p", "card-provider"), targetKind = kind; names.append(title, provider);
-    const settings = iconButton("settings", `设置 ${titleOf(favorite)} 的${labels[targetKind]}计划`, () => { const current = state.favorites.find(f => f.id === favorite.id); if (current) planEditor(current, settings); });
+    const provider = node("p", "card-provider"); names.append(title, provider);
+    const settings = iconButton("settings", `设置 ${titleOf(favorite)} 的${labels[kind]}计划`, () => { const current = state.favorites.find(f => f.id === favorite.id); if (current) planEditor(current, settings); });
     header.append(names, settings);
     header.update = value => {
       text(title, titleOf(value)); title.title = `${titleOf(value)}\n${value.modelId}`; text(provider, value.providerName || value.provider); provider.title = provider.textContent;
-      settings.setAttribute("aria-label", `设置 ${titleOf(value)} 的${labels[targetKind]}计划`); settings.title = settings.getAttribute("aria-label");
+      settings.setAttribute("aria-label", `设置 ${titleOf(value)} 的${labels[kind]}计划`); settings.title = settings.getAttribute("aria-label");
     }; header.update(favorite);
     return header;
   }
   function planControls(favorite, plan) {
-    const row = node("div", "card-schedule"), label = node("span", "card-plan-summary"), targetKind = kind;
+    const row = node("div", "card-schedule"), label = node("span", "card-plan-summary");
     const toggle = action("", async () => {
       const current = row.plan; if (!current || pendingPlans.has(current.id)) return;
       pendingPlans.add(current.id);
@@ -149,9 +190,13 @@ globalThis.createFavoritesUI = function ({ $, node, text, button, iconButton, ap
     row.update = (current, value = favorite) => {
       favorite = value;
       row.plan = current;
+      const targetKind = kind;
       const summary = !current ? "暂无计划" : current.migrationReason ? "需要重新设置" : current.mode === "times" ? current.times.join(" · ") : `每 ${current.intervalMinutes} 分钟 · ${current.allDay ? "全天" : `${current.start}–${current.end}`}`;
-      const apiLabel = API_LABELS[value.generationApis?.[targetKind] || 'auto'];
-      text(label, `${summary} · ${apiLabel}`); label.title = current ? `${daysLabel(current.days)} · ${current.timeZone}\n${summary} · ${apiLabel}${current.migrationReason ? `\n${current.migrationReason}` : ""}` : `${summary} · ${apiLabel}`;
+      const apiLabel = targetKind === 'fingerprint' ? API_LABELS[value.fingerprint?.api || 'auto'] : API_LABELS[value.generationApis?.[targetKind] || 'auto'];
+      const identity = targetKind === 'fingerprint' ? (value.fingerprint?.clientIdentity || 'default') : (value.clientIdentities?.[targetKind] || 'default');
+      const identityLabel = identity !== 'default' ? (identityChoices.find(([id]) => id === identity)?.[1] || identity) : '';
+      const infoText = `${summary} · ${apiLabel}${identityLabel ? ` · ${identityLabel}` : ''}`;
+      text(label, infoText); label.title = current ? `${daysLabel(current.days)} · ${current.timeZone}\n${infoText}${current.migrationReason ? `\n${current.migrationReason}` : ""}` : infoText;
       toggle.hidden = !current; toggle.disabled = !current || Boolean(current.migrationReason) || pendingPlans.has(current.id) || pendingActions.has(toggle);
       toggle.setAttribute("aria-pressed", String(Boolean(current?.enabled)));
       toggle.setAttribute("aria-label", `${current?.enabled ? "暂停" : "启用"} ${titleOf(favorite)} 的${labels[targetKind]}计划`);
@@ -161,23 +206,44 @@ globalThis.createFavoritesUI = function ({ $, node, text, button, iconButton, ap
     return row;
   }
   function candyCard(favorite) {
-    const root = node("article", "favorite-candy-card"), metric = node("div", "candy-metric"), ratio = node("strong", "candy-ratio"), summary = node("span", "help");
+    const root = node("article", "favorite-candy-card"), metric = node("div", "candy-metric"), caption = node('span', 'metric-caption', '答案命中率'), ratio = node("strong", "candy-ratio"), summary = node("span", "help");
     const schedule = planControls(favorite), bars = node("div", "candy-bars"), foot = node("div", "favorite-card-foot"), date = node("span"), stateLabel = node("span");
-    metric.append(node('span', 'metric-caption', '答案命中率'), ratio, summary); foot.append(date, stateLabel);
-    bars.setAttribute("role", "group"); bars.setAttribute("aria-label", `${titleOf(favorite)} 的今日糖果计划`);
+    metric.append(caption, ratio, summary); foot.append(date, stateLabel);
+    bars.setAttribute("role", "group"); bars.setAttribute("aria-label", `${titleOf(favorite)} 的今日${labels[kind]}计划`);
     const heading = cardHeading(favorite), exceptions = node("p", "exception-summary");
     root.usage = makeUsage(); root.append(heading, schedule, metric, exceptions, bars, root.usage, foot);
-    return { root, heading, ratio, summary, schedule, bars, exceptions, foot, date, stateLabel, slots: new Map() };
+    return { root, heading, caption, ratio, summary, schedule, bars, exceptions, foot, date, stateLabel, slots: new Map() };
   }
   function updateCandyCard(card, favorite, plan, slots, current) {
-    const records = slots.map(slot => slot.run).filter(Boolean), match = records.filter(run => verdictOf(run) === "match").length, mismatch = records.filter(run => verdictOf(run) === "mismatch").length;
+    const records = slots.map(slot => slot.run).filter(Boolean);
     const working = records.find(run => run.status === "running") || records.find(active) || current;
-    const { root, ratio, summary, schedule, bars, date, stateLabel } = card;
+    const { root, caption, ratio, summary, schedule, bars, date, stateLabel } = card;
     const empty = !favorite.available ? "模型不可用" : !plan ? "等待测试" : plan.migrationReason ? "待设置" : !plan.enabled ? "已暂停" : !slots.length ? "今日休息" : "等待测试";
-    text(ratio, match + mismatch ? `${Math.round(match / (match + mismatch) * 100)}%` : working ? verdictLabel(working) : "—");
-    ratio.className = "candy-ratio" + (!match && !mismatch && working ? " candy-progress-label" : "");
-    text(summary, match + mismatch ? `${match} / ${match + mismatch} 个可判定结果` : working ? "" : empty); schedule.update(plan, favorite); card.heading.update(favorite);
-    text(card.exceptions, `请求失败 ${records.filter(run => run.status === "error").length} · 中断 ${records.filter(run => run.status === "interrupted").length}`);
+    bars.setAttribute("aria-label", `${titleOf(favorite)} 的今日${labels[kind]}计划`);
+    schedule.update(plan, favorite); card.heading.update(favorite);
+    let workingStateText = "";
+    if (kind === "fingerprint") {
+      const validFp = records.filter(run => run.status === "completed" && !fpMismatch(run) && fpPrediction(run));
+      const primary = primaryFpCandidate(validFp);
+      const distinct = new Set(validFp.map(fpPrediction)).size;
+      const hasRouteMismatch = records.some(fpMismatch);
+      text(caption, "最常匹配候选");
+      text(ratio, primary ? primary : hasRouteMismatch ? "路由不符" : working ? fpVerdictLabel(working, "") : "—");
+      ratio.className = "candy-ratio" + (primary || hasRouteMismatch || working ? " candy-progress-label" : "");
+      ratio.title = ratio.textContent;
+      text(summary, validFp.length ? (distinct > 1 ? `检出 ${distinct} 种候选 · ${validFp.filter(r => fpPrediction(r) === primary).length}/${validFp.length} 次为首选` : `${validFp.length} / ${validFp.length} 次候选一致${hasRouteMismatch ? " · 含路由不符" : ""}`) : hasRouteMismatch ? "实际路由与目标不一致" : working ? "" : empty);
+      text(card.exceptions, `检测失败 ${records.filter(run => run.status === "error" || run.status === "invalid").length} · 中断 ${records.filter(run => run.status === "interrupted").length}`);
+      workingStateText = working ? (validFp.length || hasRouteMismatch ? fpVerdictLabel(working, primary) : "") : "";
+    } else {
+      const match = records.filter(run => verdictOf(run) === "match").length, mismatch = records.filter(run => verdictOf(run) === "mismatch").length;
+      text(caption, "答案命中率");
+      text(ratio, match + mismatch ? `${Math.round(match / (match + mismatch) * 100)}%` : working ? verdictLabel(working) : "—");
+      ratio.className = "candy-ratio" + (!match && !mismatch && working ? " candy-progress-label" : "");
+      ratio.title = "";
+      text(summary, match + mismatch ? `${match} / ${match + mismatch} 个可判定结果` : working ? "" : empty);
+      text(card.exceptions, `请求失败 ${records.filter(run => run.status === "error").length} · 中断 ${records.filter(run => run.status === "interrupted").length}`);
+      workingStateText = working ? (match + mismatch ? verdictLabel(working) : "") : "";
+    }
     const hourly = slots.length === 24 && slots.every((slot, index) => slot.label === `${String(index).padStart(2, "0")}:00`), now = Date.now();
     bars.dataset.empty = String(!slots.length); card.exceptions.dataset.empty = String(!records.length); card.foot.dataset.empty = String(!plan?.today && !records.length);
     for (const [key, entry] of card.slots) if (!slots.some(slot => slot.key === key)) { entry.bar.remove(); card.slots.delete(key); }
@@ -203,7 +269,7 @@ globalThis.createFavoritesUI = function ({ $, node, text, button, iconButton, ap
     }
     const latest = working || records.at(-1);
     text(date, plan?.today ? `${plan.today.date.slice(5)} · ${slots.length} 次` : ""); stateLabel.className = working ? "running-label" : "";
-    text(stateLabel, working ? match + mismatch ? verdictLabel(working) : "" : plan && !plan.enabled ? "已暂停" : records.length ? `已结束 ${records.filter(run => !active(run)).length} / ${slots.length}` : "");
+    text(stateLabel, working ? workingStateText : plan && !plan.enabled ? "已暂停" : records.length ? `已结束 ${records.filter(run => !active(run)).length} / ${slots.length}` : "");
     root.latestRunId = latest?.id; renderUsage(root.usage, latest); root.usage.dataset.empty = String(!latest); root.dataset.available = String(favorite.available);
   }
   function progress(id) {
@@ -221,16 +287,18 @@ globalThis.createFavoritesUI = function ({ $, node, text, button, iconButton, ap
       for (const [id, name] of providers) { const option = node("option", "", name); option.value = id; providerControl.append(option); }
       providerControl.value = providers.has(provider) ? provider : ""; providerControl.dataset.options = providerSignature;
     }
-    const favorites = filtered(), isCandy = kind === "candy", pages = Math.max(1, Math.ceil(favorites.length / 24)); page = Math.min(page, pages - 1);
+    const favorites = filtered(), isOverview = kind !== "pelican", pages = Math.max(1, Math.ceil(favorites.length / 24)); page = Math.min(page, pages - 1);
     const visible = favorites.slice(page * 24, (page + 1) * 24), indexed = new Map(), working = new Map();
     for (const run of runs.values()) if (run.kind === kind && run.favoriteId) {
       if (active(run)) { const prior = working.get(run.favoriteId); if (!prior || prior.status !== "running" && run.status === "running" || prior.status === run.status && run.createdAt > prior.createdAt) working.set(run.favoriteId, run); }
       for (const ref of run.plans || []) if (ref.triggerKey) indexed.set(ref.triggerKey, run);
     }
-    for (const key of Object.keys(labels)) $("favorite-" + key).setAttribute("aria-pressed", String(key === kind));
-    $('favorite-card-legend').hidden = !isCandy;
-    $("favorite-candy-grid").hidden = !isCandy; $("favorite-results").hidden = isCandy; $("favorite-empty").hidden = favorites.length > 0;
-    if (isCandy) {
+    for (const key of Object.keys(labels)) $("favorite-" + key)?.setAttribute("aria-pressed", String(key === kind));
+    $('favorite-card-legend').hidden = !isOverview;
+    if ($('favorite-legend-match')) text($('favorite-legend-match'), kind === 'fingerprint' ? '候选一致' : '答案匹配');
+    if ($('favorite-legend-mismatch')) text($('favorite-legend-mismatch'), kind === 'fingerprint' ? '候选变动 / 路由不符' : '答案不匹配');
+    $("favorite-candy-grid").hidden = !isOverview; $("favorite-results").hidden = isOverview; $("favorite-empty").hidden = favorites.length > 0;
+    if (isOverview) {
       mount([]); for (const row of animationRows.values()) row.root.remove(); animationRows.clear();
       const container = $("favorite-candy-grid");
       for (const [id, cached] of candyCards) if (!visible.some(f => f.id === id)) { cached.root.remove(); candyCards.delete(id); }
@@ -287,7 +355,7 @@ globalThis.createFavoritesUI = function ({ $, node, text, button, iconButton, ap
       }
       mount(ids, targets);
     }
-    $("gallery-navigation").hidden = isCandy || ![...animationRows.values()].some(row => row.slots.size);
+    $("gallery-navigation").hidden = isOverview || ![...animationRows.values()].some(row => row.slots.size);
     text($("favorite-page-info"), favorites.length ? `${favorites.length} 个模型 · ${page + 1} / ${pages}` : "");
     $("favorite-prev").disabled = page === 0; $("favorite-next").disabled = page >= pages - 1;
     requestAnimationFrame(updateGalleryButtons);
@@ -401,13 +469,34 @@ globalThis.createFavoritesUI = function ({ $, node, text, button, iconButton, ap
   const parameterValues = favorite => ({ effort: favorite.effort || "", maxTokens: String(favorite.maxTokens ?? 64000),
     timeoutSeconds: favorite.timeoutSeconds ?? String((favorite.timeoutMs ?? 600000) / 1000), prompt: favorite.prompt || "",
     generationApis: { pelican: favorite.generationApis?.pelican || 'auto', candy: favorite.generationApis?.candy || 'auto' },
-    clientIdentities: { pelican: favorite.clientIdentities?.pelican || 'default', candy: favorite.clientIdentities?.candy || 'default' } });
+    clientIdentities: { pelican: favorite.clientIdentities?.pelican || 'default', candy: favorite.clientIdentities?.candy || 'default' },
+    fingerprint: { api: favorite.fingerprint?.api || 'auto', strict: Boolean(favorite.fingerprint?.strict), serviceTier: favorite.fingerprint?.serviceTier || 'default', account: favorite.fingerprint?.account || '', clientIdentity: favorite.fingerprint?.clientIdentity || 'default' } });
   const numericError = (value, label) => !String(value).trim() || !Number.isSafeInteger(Number(value)) || Number(value) < 0
     ? `${label}需为非负整数，0 表示不设上限` : '';
   const timeoutError = value => { try { parseTimeoutSeconds(value); return ''; } catch (error) { return error.message; } };
   const parameterError = value => value.prompt.length > 12000 ? "提示词最多 12000 个字符" : numericError(value.maxTokens, "输出上限") || timeoutError(value.timeoutSeconds);
-  const parameterPatch = value => ({ effort: value.effort, maxTokens: Number(value.maxTokens), timeoutMs: parseTimeoutSeconds(value.timeoutSeconds), prompt: value.prompt, generationApis: { ...value.generationApis }, clientIdentities: { ...value.clientIdentities } });
+  const parameterPatch = value => ({ effort: value.effort, maxTokens: Number(value.maxTokens), timeoutMs: parseTimeoutSeconds(value.timeoutSeconds), prompt: value.prompt, generationApis: { ...value.generationApis }, clientIdentities: { ...value.clientIdentities },
+    fingerprint: { api: value.fingerprint.api, strict: Boolean(value.fingerprint.strict), serviceTier: value.fingerprint.serviceTier, account: value.fingerprint.account || '', ...(value.fingerprint.clientIdentity && value.fingerprint.clientIdentity !== 'default' ? { clientIdentity: value.fingerprint.clientIdentity } : {}) } });
   const parametersChanged = (first, second) => JSON.stringify(parameterValues(first)) !== JSON.stringify(parameterValues(second));
+  function matchTemplateId(promptText) {
+    if (!PROMPT_TEMPLATES.length) return "custom";
+    const def = defaultPrompt();
+    if (def && promptText === def) return PROMPT_TEMPLATES[0].id;
+    return PROMPT_TEMPLATES.find(item => item.prompt === promptText)?.id || "custom";
+  }
+  function createTemplatePicker(promptControl, onUpdate) {
+    if (!PROMPT_TEMPLATES.length) return null;
+    const picker = selectField("载入内置场景", [...PROMPT_TEMPLATES.map(item => [item.id, item.name]), ["custom", "自定义提示词"]], matchTemplateId(promptControl.value));
+    picker.control.addEventListener("change", () => {
+      const picked = PROMPT_TEMPLATES.find(item => item.id === picker.control.value);
+      if (picked) {
+        promptControl.value = picked.id === PROMPT_TEMPLATES[0].id && defaultPrompt() ? defaultPrompt() : picked.prompt;
+        onUpdate();
+      }
+    });
+    promptControl.addEventListener("input", () => { picker.control.value = matchTemplateId(promptControl.value); });
+    return picker;
+  }
 
   function manageEditor(draft) {
     draft ||= { favorites: structuredClone(state.favorites), baseline: structuredClone(state.favorites), concurrency: String(state.concurrency), initialConcurrency: state.concurrency, parameterInputs: {}, shown: 30, scrollTop: 0 };
@@ -471,17 +560,24 @@ globalThis.createFavoritesUI = function ({ $, node, text, button, iconButton, ap
     const timeout = field("生成超时 · 秒", "number", values.timeoutSeconds); timeout.control.min = "0"; timeout.control.max = "2147483.647"; timeout.control.step = '0.001';
     const fields = node("div", "editor-columns"); fields.append(tokens.row, timeout.row); content.append(effort.row, fields);
     const hint = node("p", "help", "输出上限或生成超时填 0 = 不设对应上限"); hint.title = "实际仍受模型、供应商和网关限制"; content.append(hint);
-    const prompt = field("动画提示词", "textarea", values.prompt); prompt.control.rows = 5; prompt.control.maxLength = 12000; content.append(prompt.row);
+    const prompt = field("动画提示词", "textarea", values.prompt); prompt.control.rows = 5; prompt.control.maxLength = 12000;
     const pelicanApi = selectField('动画请求接口', apiChoices, values.generationApis.pelican), candyApi = selectField('糖果请求接口', apiChoices, values.generationApis.candy);
+    const fpApi = selectField('指纹请求接口', apiChoices, values.fingerprint.api), fpTier = selectField('指纹服务档位', tierChoices, values.fingerprint.serviceTier);
     const apiHelp = node('p', 'help api-selection-help');
     const pelicanIdentity = selectField('动画客户端身份', identityChoices, values.clientIdentities.pelican), candyIdentity = selectField('糖果客户端身份', identityChoices, values.clientIdentities.candy);
+    const fpIdentity = selectField('指纹客户端身份', identityChoices, values.fingerprint.clientIdentity);
+    const fpStrict = check('指纹严格采样', values.fingerprint.strict);
     const identityRow = node('div', 'editor-columns'); identityRow.append(pelicanIdentity.row, candyIdentity.row);
-    content.append(pelicanApi.row, candyApi.row, apiHelp, identityRow);
-    const read = () => ({ effort: effort.control.value, maxTokens: tokens.control.value, timeoutSeconds: timeout.control.value, prompt: prompt.control.value, generationApis: { pelican: pelicanApi.control.value, candy: candyApi.control.value }, clientIdentities: { pelican: pelicanIdentity.control.value, candy: candyIdentity.control.value } });
+    const fpRow = node('div', 'editor-columns'); fpRow.append(fpApi.row, fpTier.row);
+    const read = () => ({ effort: effort.control.value, maxTokens: tokens.control.value, timeoutSeconds: timeout.control.value, prompt: prompt.control.value, generationApis: { pelican: pelicanApi.control.value, candy: candyApi.control.value }, clientIdentities: { pelican: pelicanIdentity.control.value, candy: candyIdentity.control.value }, fingerprint: { ...values.fingerprint, api: fpApi.control.value, serviceTier: fpTier.control.value, strict: fpStrict.control.checked, clientIdentity: fpIdentity.control.value } });
     const returnToParent = () => parent.onReturn(read());
     const done = button("完成编辑", returnToParent, "primary"); back(`返回${parent.label}`, returnToParent); footer(done, "返回后由上一级统一保存", `返回${parent.label}`, returnToParent);
-    function validate() { const current = read(), message = parameterError(current); fieldError(tokens, numericError(current.maxTokens, "输出上限")); fieldError(timeout, timeoutError(current.timeoutSeconds)); fieldError(prompt, current.prompt.length > 12000 ? "提示词最多 12000 个字符" : ""); done.disabled = Boolean(message) || JSON.stringify(current) === JSON.stringify(values); text(apiHelp, `动画：${apiSelectionText(resolveApi(pelicanApi.control.value, model, Number(tokens.control.value)))}\n糖果：${apiSelectionText(resolveApi(candyApi.control.value, model, Number(tokens.control.value)))}`); }
-    for (const item of [effort, tokens, timeout, prompt, pelicanApi, candyApi, pelicanIdentity, candyIdentity]) { item.control.addEventListener("input", validate); item.control.addEventListener('change', validate); }
+    function validate() { const current = read(), message = parameterError(current); fieldError(tokens, numericError(current.maxTokens, "输出上限")); fieldError(timeout, timeoutError(current.timeoutSeconds)); fieldError(prompt, current.prompt.length > 12000 ? "提示词最多 12000 个字符" : ""); done.disabled = Boolean(message) || JSON.stringify(current) === JSON.stringify(values); text(apiHelp, `动画：${apiSelectionText(resolveApi(pelicanApi.control.value, model, Number(tokens.control.value)))}\n糖果：${apiSelectionText(resolveApi(candyApi.control.value, model, Number(tokens.control.value)))}\n指纹：${apiSelectionText(resolveApi(fpApi.control.value, model, Number(tokens.control.value)))}`); }
+    const promptTemplate = createTemplatePicker(prompt.control, validate);
+    if (promptTemplate) content.append(promptTemplate.row);
+    content.append(prompt.row, pelicanApi.row, candyApi.row, fpRow, apiHelp, identityRow, fpIdentity.row, fpStrict.row);
+    for (const item of [effort, tokens, timeout, prompt, pelicanApi, candyApi, fpApi, fpTier, pelicanIdentity, candyIdentity, fpIdentity]) { item.control.addEventListener("input", validate); item.control.addEventListener('change', validate); }
+    fpStrict.control.addEventListener('change', validate);
     validate();
   }
 
@@ -518,16 +614,34 @@ globalThis.createFavoritesUI = function ({ $, node, text, button, iconButton, ap
     const parameterFields = node("div", "editor-columns"); parameterFields.append(tokens.row, timeout.row);
     const prompt = field("动画提示词", "textarea", values.prompt); prompt.control.rows = 3; prompt.control.maxLength = 12000;
     parameters.append(node("h3", "", "模型参数"), effort.row, parameterFields, node("p", "help", "输出上限或生成超时填 0 = 不设对应上限"));
-    const requestApi = selectField('请求接口', apiChoices, values.generationApis[targetKind]), apiHelp = node('p', 'help api-selection-help');
-    const clientIdentity = selectField('客户端身份', identityChoices, values.clientIdentities[targetKind]);
-    parameters.append(requestApi.row, apiHelp, clientIdentity.row);
-    if (targetKind === 'pelican') parameters.append(prompt.row);
+    const isFingerprint = targetKind === 'fingerprint';
+    const requestApi = selectField('请求接口', apiChoices, isFingerprint ? values.fingerprint.api : values.generationApis[targetKind]), apiHelp = node('p', 'help api-selection-help');
+    const clientIdentity = selectField('客户端身份', identityChoices, isFingerprint ? values.fingerprint.clientIdentity : values.clientIdentities[targetKind]);
+    const serviceTier = isFingerprint ? selectField('服务档位', tierChoices, values.fingerprint.serviceTier) : null;
+    const strict = isFingerprint ? check('严格采样', values.fingerprint.strict) : null;
+    parameters.append(requestApi.row, apiHelp);
+    if (serviceTier) parameters.append(serviceTier.row);
+    parameters.append(clientIdentity.row);
+    if (strict) parameters.append(strict.row);
+    let promptTemplate = null;
+    if (targetKind === 'pelican') {
+      promptTemplate = createTemplatePicker(prompt.control, () => validate());
+      if (promptTemplate) parameters.append(promptTemplate.row);
+      parameters.append(prompt.row);
+    }
     content.append(parameters);
-    const readParameters = () => ({ effort: effort.control.value, maxTokens: tokens.control.value, timeoutSeconds: timeout.control.value, prompt: prompt.control.value, generationApis: { ...values.generationApis, [targetKind]: requestApi.control.value }, clientIdentities: { ...values.clientIdentities, [targetKind]: clientIdentity.control.value } });
+    const readParameters = () => ({ effort: effort.control.value, maxTokens: tokens.control.value, timeoutSeconds: timeout.control.value, prompt: prompt.control.value,
+      generationApis: isFingerprint ? { ...values.generationApis } : { ...values.generationApis, [targetKind]: requestApi.control.value },
+      clientIdentities: isFingerprint ? { ...values.clientIdentities } : { ...values.clientIdentities, [targetKind]: clientIdentity.control.value },
+      fingerprint: isFingerprint ? { ...values.fingerprint, api: requestApi.control.value, serviceTier: serviceTier.control.value, strict: strict.control.checked, clientIdentity: clientIdentity.control.value } : { ...values.fingerprint } });
     const save = action("保存计划", async version => {
       if (!validate()) return;
+      const currentParams = readParameters();
+      const paramPayload = isFingerprint
+        ? { effort: currentParams.effort, maxTokens: Number(currentParams.maxTokens), timeoutMs: parseTimeoutSeconds(currentParams.timeoutSeconds), api: requestApi.control.value, serviceTier: serviceTier.control.value, strict: strict.control.checked, clientIdentity: clientIdentity.control.value }
+        : { ...parameterPatch(currentParams), api: requestApi.control.value, clientIdentity: clientIdentity.control.value };
       await post("api/schedules/save", { ...(plan ? { id: plan.id } : {}), name: `${titleOf(favorite)} · ${labels[targetKind]}`.slice(0, 80), favoriteIds: [favorite.id], kinds: [targetKind],
-        ...(parametersChanged(readParameters(), baseline) ? { parameters: { ...parameterPatch(readParameters()), api: requestApi.control.value, clientIdentity: clientIdentity.control.value } } : {}),
+        ...(parametersChanged(currentParams, baseline) ? { parameters: paramPayload } : {}),
         mode: mode.control.value, times: mode.control.value === "times" ? readTimes() : plan?.times || ["09:00"],
         ...(mode.control.value === "interval" ? { intervalMinutes: Number(interval.control.value), allDay: allDay.control.checked,
           ...(allDay.control.checked ? {} : { start: start.control.value, end: end.control.value }) } : {}),
@@ -569,7 +683,8 @@ globalThis.createFavoritesUI = function ({ $, node, text, button, iconButton, ap
       text($("drawer-footer").querySelector(".help"), dirty ? "有未保存修改" : ""); return !message;
     }
     save.refreshDisabled = validate;
-    for (const item of [mode, times, interval, start, end, zone, effort, tokens, timeout, prompt, requestApi, clientIdentity]) { item.control.addEventListener("input", validate); item.control.addEventListener("change", validate); }
+    for (const item of [mode, times, interval, start, end, zone, effort, tokens, timeout, prompt, requestApi, clientIdentity, ...(serviceTier ? [serviceTier] : [])]) { item.control.addEventListener("input", validate); item.control.addEventListener("change", validate); }
+    if (strict) strict.control.addEventListener("change", validate);
     allDay.control.addEventListener("change", validate); enable.control.addEventListener("change", validate); validate();
   }
 
@@ -594,6 +709,10 @@ globalThis.createFavoritesUI = function ({ $, node, text, button, iconButton, ap
       if (!supported) status("重新开启插件以加载自动测试功能", false, "note"); render();
     },
     render, refresh, openDrawer, closeDrawer, progress, showJSON,
+    selectKind(next) {
+      if (!Object.hasOwn(labels, next) || kind === next) return;
+      kind = next; page = 0; $("favorite-scroll").scrollTop = 0; status(""); render();
+    },
     resetAnimationPosition() {
       for (const row of animationRows.values()) row.scrolledKey = "";
     },

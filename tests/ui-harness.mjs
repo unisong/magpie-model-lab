@@ -7,8 +7,9 @@ import { createBatchRetest } from "../ui/batch-retest.mjs";
 import { openRetestDrawer } from "../ui/retest.mjs";
 import { failureInfo, requestDiagnosticReport } from "../lib/diagnostics.mjs";
 import { API_LABELS, resolveApi, apiSelectionText } from '../lib/api-protocol.mjs';
-import { CLIENT_IDENTITY_CHOICES, clientIdentityLabel, readClientIdentity } from '../lib/client-identity.mjs';
+import { CLIENT_IDENTITIES, CLIENT_IDENTITY_CHOICES, clientIdentityHelp, clientIdentityLabel, normalizeClientIdentity, readClientIdentity } from '../lib/client-identity.mjs';
 import { THEME_MODES, THEME_MODE_CHOICES, nextThemeMode, resolveEffectiveDark, themeButtonLabel } from '../lib/theme.mjs';
+import { PROMPT_TEMPLATES, findPromptTemplate, matchPromptTemplate } from '../lib/prompt-templates.mjs';
 import { createResultInsights } from "../ui/result-insights.mjs";
 import { createSettingsUI } from "../ui/settings.mjs";
 import { mergeProgress, createRuntimeClock, createRunProgressView } from "../ui/run-progress.mjs";
@@ -18,7 +19,7 @@ import { createPresetManager } from '../ui/presets.mjs';
 import { generationTimeoutFromSeconds } from '../lib/test-parameters.mjs';
 import { createRunNotes } from '../ui/run-notes.mjs';
 import { targetLabel, normalizeTarget } from '../lib/targets.mjs';
-import { readGrade, suiteCatalog } from '../lib/suites.mjs';
+import { readGrade, suiteCatalog, suiteQuestionDetails } from '../lib/suites.mjs';
 import { historyMatches } from '../lib/history-index.mjs';
 import { createLabTools } from '../ui/lab-tools.mjs';
 import { createChangelog } from '../ui/changelog.mjs';
@@ -95,7 +96,7 @@ export async function uiHarness({ bootstrap, detail, create, cleanup, open, open
     const field = [...html.matchAll(/<input\b[^>]*>/g)].find(match => match[0].includes(`id="${name}"`));
     if (field) elements.get(name).value = field[0].match(/\bvalue="([^"]*)"/)?.[1] || "";
   }
-  for (const [name, value] of [["history-filter", ""], ["fp-api", "auto"], ["fp-tier", "default"], ["client-identity", "default"]]) if (elements.has(name)) elements.get(name).value = value;
+  for (const [name, value] of [["history-filter", ""], ["fp-api", "auto"], ["fp-tier", "default"], ["client-identity", "default"], ["prompt-template", "pelican-bicycle"], ["candy-question", "shape-choice"]]) if (elements.has(name)) elements.get(name).value = value;
   const app = new Element("main"), document = { getElementById: (id) => elements.get(id), createElement: (tag) => Object.assign(new Element(tag), { ownerDocument: document }), createElementNS: (_namespace, tag) => Object.assign(new Element(tag), { ownerDocument: document }),
     querySelector: selector => selector === "main.app" ? app : selector.includes("pelican-token") ? { content: token } : selector === '.view-tab[aria-selected="true"]'
       ? [...elements].find(([id, element]) => id.endsWith("-tab") && element.getAttribute("aria-selected") === "true")?.[1] : null, documentElement: new Element("html"), activeElement: null };
@@ -171,7 +172,7 @@ export async function uiHarness({ bootstrap, detail, create, cleanup, open, open
   const matchMedia = query => query === "(prefers-color-scheme: dark)"
     ? { get matches() { return currentSystemDark; }, addEventListener(type, listener) { if (type === "change") colorSchemeListeners.add(listener); }, removeEventListener(type, listener) { if (type === "change") colorSchemeListeners.delete(listener); } }
     : { matches: false };
-  runInNewContext(source, { Date: TestDate, performance: { now: monotonicNow }, crypto: webcrypto, URL: TestURL, Blob, document, fetch, window, parent, history, structuredClone, batchKey, historyBatches, historyTime, recentTestBatches, renderDailyHistory, createBatchRetest, openRetestDrawer, failureInfo, requestDiagnosticReport, API_LABELS, resolveApi, apiSelectionText, CLIENT_IDENTITY_CHOICES, clientIdentityLabel, readClientIdentity, THEME_MODES, THEME_MODE_CHOICES, nextThemeMode, resolveEffectiveDark, themeButtonLabel, createResultInsights, createSettingsUI, mergeProgress, createRuntimeClock, createRunProgressView, createAccountTargets, createExperimentControls, repeatedResultGroups, createPresetManager, generationTimeoutFromSeconds, createRunNotes, createLabTools, createChangelog, targetLabel, normalizeTarget, readGrade, suiteCatalog, historyMatches, AbortController,
+  runInNewContext(source, { Date: TestDate, performance: { now: monotonicNow }, crypto: webcrypto, URL: TestURL, Blob, document, fetch, window, parent, history, structuredClone, batchKey, historyBatches, historyTime, recentTestBatches, renderDailyHistory, createBatchRetest, openRetestDrawer, failureInfo, requestDiagnosticReport, API_LABELS, resolveApi, apiSelectionText, CLIENT_IDENTITIES, CLIENT_IDENTITY_CHOICES, clientIdentityHelp, clientIdentityLabel, normalizeClientIdentity, readClientIdentity, THEME_MODES, THEME_MODE_CHOICES, nextThemeMode, resolveEffectiveDark, themeButtonLabel, PROMPT_TEMPLATES, findPromptTemplate, matchPromptTemplate, createResultInsights, createSettingsUI, mergeProgress, createRuntimeClock, createRunProgressView, createAccountTargets, createExperimentControls, repeatedResultGroups, createPresetManager, generationTimeoutFromSeconds, createRunNotes, createLabTools, createChangelog, targetLabel, normalizeTarget, readGrade, suiteCatalog, suiteQuestionDetails, historyMatches, AbortController,
     ...(trackCollections ? { Map: TestMap, Set: TestSet } : {}),
     navigator: { clipboard: { writeText: writeClipboard || (async value => copied.push(value)) } }, location, matchMedia, CSS: { supports: () => true },
     URLSearchParams, Response, TextDecoder, ResizeObserver, ...(intersection ? { IntersectionObserver } : {}), innerWidth: viewport.width, innerHeight: viewport.height, setInterval(callback, delay) { intervals.set(callback, delay); }, setTimeout(callback) { timers.set(++nextTimer, callback); return nextTimer; }, clearTimeout(id) { timers.delete(id); },
