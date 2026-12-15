@@ -6,7 +6,17 @@
 
 **在 Magpie 中对比模型的推理回答、HTML 动画和指纹匹配，并按计划跟踪表现。**
 
-[功能概览](#功能概览) · [安装与上手](#安装与上手) · [测试与对比](#测试与对比) · [结果与数据](#结果与数据) · [常见问题](#常见问题) · [English](#english)
+[自维护说明](#自维护说明) · [功能概览](#功能概览) · [安装与上手](#安装与上手) · [测试与对比](#测试与对比) · [结果与数据](#结果与数据) · [常见问题](#常见问题) · [English](#english)
+
+## 自维护说明
+
+本仓库（[`unisong/magpie-model-lab`](https://github.com/unisong/magpie-model-lab)）是基于原作者 [`xiaopeng66/magpie-model-lab`](https://github.com/xiaopeng66/magpie-model-lab)（MIT License）的**自维护增强版本**，因上游暂无合并与发版进度，后续将在本仓库持续维护与迭代，同时通过 [上游自动同步工作流](.github/workflows/sync-upstream.yml) 定期拉取并合并原作者的新更新。
+
+- **数据目录 100% 兼容**：技术包名与数据目录继续沿用 `magpie-pelican-bench`，与原版共用历史记录、收藏计划、参数预设和参考库，可随时无损切换。
+- **本版本新增与增强能力**：
+  - **Codex 客户端身份（`默认 / Codex`）**：复用本机 Magpie 记录的 `client-shapes.json` Codex 请求头（与 Magpie 供应商菜单「以 Codex 身份测试」一致），解决限制官方编程客户端的渠道在模型实验室中报 `HTTP 403 client_not_allowed` 的问题；完整贯通鹈鹕动画、模型指纹、糖果测试、常用参数方案、自动测试计划与原条件复测。
+  - **自动跟随系统 / Magpie 宿主亮暗主题**：默认实时跟随操作系统（`prefers-color-scheme`）与 Magpie 窗口切换亮暗模式，同时支持通过右上角主题按钮或「本地设置 → 外观主题」在「跟随系统 / 固定浅色 / 固定深色」之间切换并持久化记忆。
+  - **上游自动同步与校验**：内置 GitHub Actions 每 6 小时自动检测上游更新并运行语法与核心测试后合并至 `main`。
 
 ## 功能概览
 
@@ -26,15 +36,16 @@
 
 ### 安装插件
 
-在 Magpie「插件 → 发现 → GitHub 非官方插件」中查找 `magpie-model-lab`，或直接运行：
+在 Magpie 中直接从本仓库安装并开启自动更新（推荐）：
 
 ```sh
-magpie plugin add github:xiaopeng66/magpie-model-lab
+magpie plugin add github:unisong/magpie-model-lab
+magpie plugin autoupdate github:unisong/magpie-model-lab on
 ```
 
-需要固定安装时，可在命令末尾附加对应的发行标签。发现列表受 GitHub 索引和缓存影响，暂时搜不到时可使用命令安装。当前发布渠道为 GitHub，npm 暂未上线。
+如需切回原作者上游版本，可运行 `magpie plugin add github:xiaopeng66/magpie-model-lab`（不要同时安装两个来源，以免在界面出现重复条目）。当前发布渠道为 GitHub，npm 暂未上线。
 
-也可下载发行页面中的 ZIP，核对同页 SHA-256 校验文件后解压到固定目录。在插件页添加**直接包含 `package.json` 的文件夹**，或在该目录运行 `magpie plugin add .`。Windows 安装脚本及渠道规则见发布与发现指南。[GitHub Releases](https://github.com/xiaopeng66/magpie-model-lab/releases) · [发布与发现指南](docs/publishing.md)
+也可下载发行页面中的 ZIP，核对同页 SHA-256 校验文件后解压到固定目录。在插件页添加**直接包含 `package.json` 的文件夹**，或在该目录运行 `magpie plugin add .`。Windows 安装脚本及渠道规则见发布与发现指南。[上游 Releases](https://github.com/xiaopeng66/magpie-model-lab/releases) · [发布与发现指南](docs/publishing.md)
 
 ### 第一次测试
 
@@ -140,6 +151,13 @@ bun tools/check-static.mjs
 
 ## English
 
+This repository (`unisong/magpie-model-lab`) is an actively self-maintained fork of [xiaopeng66/magpie-model-lab](https://github.com/xiaopeng66/magpie-model-lab) (MIT License) with periodic upstream syncing via GitHub Actions and full data-directory compatibility (`magpie-pelican-bench`).
+
+Additional enhancements maintained in this fork:
+
+- **Codex client identity (`Default / Codex`)**: reuses Magpie's live `client-shapes.json` Codex headers (matching Magpie's "Test as Codex") across animations, model fingerprints, candy tests, presets, schedules, and original-condition retests for client-restricted providers.
+- **Automatic system & host light/dark theme**: follows OS (`prefers-color-scheme`) and Magpie window theme changes in real time by default, with 3-state switching (`Auto / Light / Dark`) in the header button and Local Settings, persisted locally.
+
 Model Lab is a Magpie plugin for comparing models across your configured providers and accounts, including multiple API keys for the same model.
 
 - **Compare results:** HTML animations with side-by-side previews, three-sample model fingerprints, and the original candy reasoning puzzle (answer **21**) with repeated runs.
@@ -148,10 +166,11 @@ Model Lab is a Magpie plugin for comparing models across your configured provide
 - **Control requests:** concurrency and interval rules shared across manual and scheduled tests, plus daily token and cache usage.
 - **Share animations:** export a 4-second, 960×600, 25 fps GIF using Windows Edge, then copy the file or save it permanently.
 
-Requirements: Magpie **0.1.2905+**. Install with:
+Requirements: Magpie **0.1.2905+**. Install from this maintained fork with auto-updates enabled:
 
 ```sh
-magpie plugin add github:xiaopeng66/magpie-model-lab
+magpie plugin add github:unisong/magpie-model-lab
+magpie plugin autoupdate github:unisong/magpie-model-lab on
 ```
 
 Alternatively, download the ZIP and SHA-256 checksum, extract it and add the folder containing `package.json` in Magpie. No frontend build is required. [GitHub Releases](https://github.com/xiaopeng66/magpie-model-lab/releases)

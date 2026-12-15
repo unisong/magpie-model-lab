@@ -105,8 +105,8 @@ h3 { font-size: var(--text-body); font-weight: 600; }
 .icon-button { flex: none; width: 30px; height: 30px; min-height: 30px; padding: 6px; --button-hover-fill: var(--accent-soft); }
 .icon-button:is(:hover:not(:disabled), [aria-expanded="true"]) { color: var(--accent); }
 .icon-button[aria-expanded="true"] { --button-fill: var(--accent-soft); }
-.theme-sun, :root[data-theme="dark"] .theme-moon { display: none; }
-:root[data-theme="dark"] .theme-sun { display: block; }
+.theme-auto, .theme-sun, :root[data-theme="dark"] .theme-moon, :root[data-theme-mode="auto"] .theme-moon, :root[data-theme-mode="auto"] .theme-sun { display: none; }
+:root:not([data-theme-mode="auto"])[data-theme="dark"] .theme-sun, :root[data-theme-mode="auto"] .theme-auto { display: block; }
 .workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: 216px minmax(0, 1fr); gap: 20px; align-items: stretch; }
 .workspace[data-wide="true"] { grid-template-columns: minmax(0, 1fr); }
 .setup { min-width: 0; min-height: 0; padding: 2px 3px 12px 1px; overflow-y: auto; }

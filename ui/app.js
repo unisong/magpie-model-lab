@@ -5,6 +5,7 @@ import { openRetestDrawer } from './retest.mjs';
 import { failureInfo, requestDiagnosticReport } from '../lib/diagnostics.mjs';
 import { API_LABELS, resolveApi, apiSelectionText } from '../lib/api-protocol.mjs';
 import { CLIENT_IDENTITY_CHOICES, clientIdentityLabel, readClientIdentity } from '../lib/client-identity.mjs';
+import { THEME_MODES, THEME_MODE_CHOICES, nextThemeMode, resolveEffectiveDark, themeButtonLabel } from '../lib/theme.mjs';
 import { createResultInsights } from './result-insights.mjs';
 import { createSettingsUI } from './settings.mjs';
 import { mergeProgress, createRuntimeClock, createRunProgressView } from './run-progress.mjs';
@@ -65,15 +66,53 @@ import { createChangelog } from './changelog.mjs';
   let exportedBatch = "", confirmPending = null;
   let connectionNotice = "";
   const query = new URLSearchParams(location.search);
-  let dark = query.get("theme") ? query.get("theme") === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-  const setTheme = () => { document.documentElement.dataset.theme = dark ? "dark" : "light"; };
-  setTheme();
-
+  const colorSchemeMedia = matchMedia("(prefers-color-scheme: dark)");
+  let autoDark = query.get("theme") ? query.get("theme") === "dark" : Boolean(colorSchemeMedia?.matches);
+  let themeMode = THEME_MODES.includes(query.get("themeMode")) ? query.get("themeMode") : "auto";
+  let themeExplicitInSession = query.has("themeMode");
+  let dark = resolveEffectiveDark(themeMode, { autoDark });
+  let updateLocalThemeSelect = null;
+  function updateThemeButton() {
+    const control = $("theme");
+    if (!control) return;
+    const label = themeButtonLabel(themeMode, { dark, autoDark });
+    control.title = label;
+    control.setAttribute("aria-label", label);
+    control.dataset.themeMode = themeMode;
+  }
+  function setTheme() {
+    dark = resolveEffectiveDark(themeMode, { autoDark });
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    document.documentElement.dataset.themeMode = themeMode;
+    updateThemeButton();
+    updateLocalThemeSelect?.();
+  }
   function rememberView(values) {
     const params = new URLSearchParams(location.search);
-    for (const [key, value] of Object.entries(values)) params.set(key, value);
+    for (const [key, value] of Object.entries(values)) {
+      if (value == null) params.delete(key);
+      else params.set(key, value);
+    }
     try { history.replaceState(null, "", `?${params}`); } catch {}
   }
+  const syncThemeUrl = () => rememberView({ theme: dark ? "dark" : "light", themeMode: themeMode === "auto" ? null : themeMode });
+  function applyUserThemeMode(nextMode, { persist = true } = {}) {
+    themeMode = THEME_MODES.includes(nextMode) ? nextMode : "auto";
+    themeExplicitInSession = true;
+    setTheme();
+    syncThemeUrl();
+    if (persist && initialized && settingsUI.snapshot().capabilities.memory && !settingsUI.snapshot().recoveryError) {
+      settingsUI.savePatch({ theme: themeMode }).catch(() => {});
+    }
+  }
+  setTheme();
+  const onSystemColorSchemeChange = event => {
+    autoDark = Boolean(event?.matches ?? colorSchemeMedia?.matches);
+    if (themeMode === "auto") { setTheme(); syncThemeUrl(); }
+    else updateThemeButton();
+  };
+  if (typeof colorSchemeMedia?.addEventListener === "function") colorSchemeMedia.addEventListener("change", onSystemColorSchemeChange);
+  else if (typeof colorSchemeMedia?.addListener === "function") colorSchemeMedia.addListener(onSystemColorSchemeChange);
 
   const node = (tag, className, text) => {
     const out = document.createElement(tag); if (className) out.className = className;
@@ -151,6 +190,7 @@ import { createChangelog } from './changelog.mjs';
         params.set("mode", executionView);
         params.set("view", activeView);
         params.set("theme", dark ? "dark" : "light");
+        if (themeMode !== "auto") params.set("themeMode", themeMode); else params.delete("themeMode");
         // The host's opaque sandbox can navigate to the UI, but cannot read its token through fetch.
         location.replace(`./?${params}`);
       }
@@ -222,10 +262,32 @@ import { createChangelog } from './changelog.mjs';
   }
 
   function openLocalSettings() {
-    const content = favoritesUI.openDrawer("本地设置", $("local-settings"), "compact", () => { localSettingsPanel = null; updateParameterRecovery = null; });
+    const content = favoritesUI.openDrawer("本地设置", $("local-settings"), "compact", () => { localSettingsPanel = null; updateParameterRecovery = null; updateLocalThemeSelect = null; });
     content.classList.add("phase-tool-content");
     content.append(node("p", "help", "历史保留时间可在“历史记录”页设置。"));
     const runtime = node("div", "phase-local-runtime");
+    {
+      const group = node("section", "phase-tool-section"), body = node("div", "phase-form-body"), row = node("label", "editor-field"), select = node("select"), feedback = node("p", "help");
+      select.setAttribute("aria-label", "外观主题");
+      for (const [value, label] of THEME_MODE_CHOICES) { const opt = node("option", "", label); opt.value = value; select.append(opt); }
+      select.value = themeMode;
+      row.append(node("span", "", "主题模式"), select);
+      feedback.setAttribute("role", "status");
+      body.append(row, node("p", "help", "默认自动跟随系统与 Magpie 窗口切换亮暗外观，也可在右上角主题按钮快速切换。"), feedback);
+      group.append(node("h3", "", "外观主题"), body);
+      runtime.append(group);
+      updateLocalThemeSelect = () => { select.value = themeMode; };
+      select.addEventListener("change", async () => {
+        applyUserThemeMode(select.value, { persist: false });
+        if (!settingsUI.snapshot().capabilities.memory || settingsUI.snapshot().recoveryError) return;
+        select.disabled = true;
+        try {
+          const result = await settingsUI.savePatch({ theme: themeMode });
+          text(feedback, result.state === "saved" ? "主题设置已保存" : result.message || "保存尚未确认");
+        } catch (err) { text(feedback, err.message); }
+        finally { select.disabled = Boolean(settingsUI.snapshot().recoveryError); }
+      });
+    }
     if (settingsUI.snapshot().capabilities.progressNotice) {
       const group = node("section", "phase-tool-section"), body = node("div", "phase-form-body"), label = node("label", "check-row"), enabled = node("input"), feedback = node("p", "help");
       enabled.type = "checkbox"; enabled.checked = settingsUI.snapshot().progressNotice.enabled; enabled.disabled = Boolean(settingsUI.snapshot().recoveryError); enabled.setAttribute("aria-label", "长时间无响应时提醒");
@@ -1673,7 +1735,7 @@ import { createChangelog } from './changelog.mjs';
   });
   $("provider").addEventListener("change", () => { $("model-search").value = ""; error(""); renderModels(); renderSelected(); });
   $("model-search").addEventListener("input", renderModels);
-  $("theme").addEventListener("click", () => { dark = !dark; setTheme(); rememberView({ theme: dark ? "dark" : "light" }); });
+  $("theme").addEventListener("click", () => { applyUserThemeMode(nextThemeMode(themeMode, { autoDark })); });
   const promptSummary = () => {
     $("prompt-summary").textContent = $("prompt").value === defaults ? "默认" : "已编辑";
     if ($("prompt").value.trim() && $("prompt").getAttribute("aria-invalid") === "true") { $("prompt").removeAttribute("aria-invalid"); error(""); }
@@ -1882,6 +1944,14 @@ import { createChangelog } from './changelog.mjs';
   });
   addEventListener("message", (event) => {
     const data = event.data;
+    if (event.source === parent && data?.magpie === 1 && data.event === "theme") {
+      if (typeof data.data?.dark === "boolean") {
+        autoDark = data.data.dark;
+        if (themeMode === "auto") { setTheme(); syncThemeUrl(); }
+        else updateThemeButton();
+      }
+      return;
+    }
     if (event.source === parent && data?.magpie === 1 && data.event === "action" && data.data?.id === "fingerprint") {
       const provider = data.data.provider?.id;
       if (typeof provider === "string" && [...models.values()].some(model => model.provider === provider)) {
@@ -1917,6 +1987,11 @@ import { createChangelog } from './changelog.mjs';
     cleanupPaused = boot.cleanupPaused === true; annotationsAvailable = boot.annotationsAvailable === true; annotationsError = boot.annotationsError || ""; applyAnnotationProjection(boot.annotations);
     defaults = boot.defaultPrompt; if (!boot.settingsCapabilities?.memory) $("prompt").value = defaults;
     settingsUI.load(boot.settings, boot.settingsCapabilities, boot.settingsError || ""); $("data-dir").textContent = boot.dataDir; $("version").textContent = boot.version; changelog.setVersion(boot.version);
+    if (!themeExplicitInSession && THEME_MODES.includes(boot.settings?.theme) && boot.settings.theme !== themeMode) {
+      themeMode = boot.settings.theme;
+      setTheme();
+      syncThemeUrl();
+    }
     text($("plugin-dir"), boot.pluginDir || ""); $("plugin-location").hidden = !boot.pluginDir;
     promptSummary();
     retentionNote(boot.retentionDays);

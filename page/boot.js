@@ -9,6 +9,9 @@
   (async () => {
   const theme = await window.magpie.ready;
   document.documentElement.dataset.theme = theme?.dark ? "dark" : "light";
+  window.magpie.onTheme?.((next) => {
+    if (typeof next?.dark === "boolean") document.documentElement.dataset.theme = next.dark ? "dark" : "light";
+  });
   const options = await window.magpie.options.get();
   const configured = Number(options?.port);
   const port = Number.isInteger(configured) && configured > 0 && configured < 65536 ? configured : 3489;

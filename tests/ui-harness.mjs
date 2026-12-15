@@ -8,6 +8,7 @@ import { openRetestDrawer } from "../ui/retest.mjs";
 import { failureInfo, requestDiagnosticReport } from "../lib/diagnostics.mjs";
 import { API_LABELS, resolveApi, apiSelectionText } from '../lib/api-protocol.mjs';
 import { CLIENT_IDENTITY_CHOICES, clientIdentityLabel, readClientIdentity } from '../lib/client-identity.mjs';
+import { THEME_MODES, THEME_MODE_CHOICES, nextThemeMode, resolveEffectiveDark, themeButtonLabel } from '../lib/theme.mjs';
 import { createResultInsights } from "../ui/result-insights.mjs";
 import { createSettingsUI } from "../ui/settings.mjs";
 import { mergeProgress, createRuntimeClock, createRunProgressView } from "../ui/run-progress.mjs";
@@ -80,7 +81,7 @@ class Element {
   async fire(type, details = {}) { for (const listener of [...(this.handlers[type] || []), this[`on${type}`]].filter(Boolean)) await listener({ preventDefault() {}, target: this, ...details }); }
 }
 
-export async function uiHarness({ bootstrap, detail, create, cleanup, open, openStorage, bank, accounts, exportBatch, saveBatch, gifExport, gifFile, saveGif, copyGif, removeGif, favorites, retests, settings, annotations, retention, writeClipboard, request, intersection = false, trackCollections = false, navigate = () => {}, search = "", viewport = { width: 1024, height: 768 }, token = "test-only-token", now = Date.now, monotonicNow = () => performance.now() }) {
+export async function uiHarness({ bootstrap, detail, create, cleanup, open, openStorage, bank, accounts, exportBatch, saveBatch, gifExport, gifFile, saveGif, copyGif, removeGif, favorites, retests, settings, annotations, retention, writeClipboard, request, intersection = false, trackCollections = false, navigate = () => {}, search = "", systemDark = false, viewport = { width: 1024, height: 768 }, token = "test-only-token", now = Date.now, monotonicNow = () => performance.now() }) {
   const source = await readFile(new URL("../ui/favorites.js", import.meta.url), "utf8") + "\n" + (await readFile(new URL("../ui/app.js", import.meta.url), "utf8")).replace(/^import .*;\r?\n/gm, "");
   const html = await readFile(new URL("../ui/index.html", import.meta.url), "utf8");
   const elements = new Map([...html.matchAll(/<([a-z][\w:-]*)\b[^>]*\bid="([^"]+)"[^>]*>/gi)].map(match => {
@@ -165,16 +166,25 @@ export async function uiHarness({ bootstrap, detail, create, cleanup, open, open
     constructor(...args) { super(...(args.length ? args : [now()])); }
     static now() { return now(); }
   }
-  runInNewContext(source, { Date: TestDate, performance: { now: monotonicNow }, crypto: webcrypto, URL: TestURL, Blob, document, fetch, window, parent, history, structuredClone, batchKey, historyBatches, historyTime, recentTestBatches, renderDailyHistory, createBatchRetest, openRetestDrawer, failureInfo, requestDiagnosticReport, API_LABELS, resolveApi, apiSelectionText, CLIENT_IDENTITY_CHOICES, clientIdentityLabel, readClientIdentity, createResultInsights, createSettingsUI, mergeProgress, createRuntimeClock, createRunProgressView, createAccountTargets, createExperimentControls, repeatedResultGroups, createPresetManager, generationTimeoutFromSeconds, createRunNotes, createLabTools, createChangelog, targetLabel, normalizeTarget, readGrade, suiteCatalog, historyMatches, AbortController,
+  let currentSystemDark = Boolean(systemDark);
+  const colorSchemeListeners = new Set();
+  const matchMedia = query => query === "(prefers-color-scheme: dark)"
+    ? { get matches() { return currentSystemDark; }, addEventListener(type, listener) { if (type === "change") colorSchemeListeners.add(listener); }, removeEventListener(type, listener) { if (type === "change") colorSchemeListeners.delete(listener); } }
+    : { matches: false };
+  runInNewContext(source, { Date: TestDate, performance: { now: monotonicNow }, crypto: webcrypto, URL: TestURL, Blob, document, fetch, window, parent, history, structuredClone, batchKey, historyBatches, historyTime, recentTestBatches, renderDailyHistory, createBatchRetest, openRetestDrawer, failureInfo, requestDiagnosticReport, API_LABELS, resolveApi, apiSelectionText, CLIENT_IDENTITY_CHOICES, clientIdentityLabel, readClientIdentity, THEME_MODES, THEME_MODE_CHOICES, nextThemeMode, resolveEffectiveDark, themeButtonLabel, createResultInsights, createSettingsUI, mergeProgress, createRuntimeClock, createRunProgressView, createAccountTargets, createExperimentControls, repeatedResultGroups, createPresetManager, generationTimeoutFromSeconds, createRunNotes, createLabTools, createChangelog, targetLabel, normalizeTarget, readGrade, suiteCatalog, historyMatches, AbortController,
     ...(trackCollections ? { Map: TestMap, Set: TestSet } : {}),
-    navigator: { clipboard: { writeText: writeClipboard || (async value => copied.push(value)) } }, location, matchMedia: () => ({ matches: false }), CSS: { supports: () => true },
+    navigator: { clipboard: { writeText: writeClipboard || (async value => copied.push(value)) } }, location, matchMedia, CSS: { supports: () => true },
     URLSearchParams, Response, TextDecoder, ResizeObserver, ...(intersection ? { IntersectionObserver } : {}), innerWidth: viewport.width, innerHeight: viewport.height, setInterval(callback, delay) { intervals.set(callback, delay); }, setTimeout(callback) { timers.set(++nextTimer, callback); return nextTimer; }, clearTimeout(id) { timers.delete(id); },
     requestAnimationFrame(listener) { frames.set(++nextFrame, listener); return nextFrame; }, cancelAnimationFrame(id) { frames.delete(id); },
     addEventListener(type, listener) { (listeners[type] ||= []).push(listener); }, console });
   const dispatch = (type, value) => { for (const listener of listeners[type] || []) listener(value); };
+  const setSystemTheme = darkValue => {
+    currentSystemDark = Boolean(darkValue);
+    for (const listener of [...colorSchemeListeners]) listener({ matches: currentSystemDark });
+  };
   return { elements, document, event, observed, copied, createdObjectUrls, revokedObjectUrls, trackedMaps, trackedSets, parent, location, window, closeStream() { controller.close(); }, timers, runTimer(id) { const callback = timers.get(id); timers.delete(id); callback?.(); }, intersect(element, visible) { intersections.get(element)?.([{ target: element, isIntersecting: visible }]); }, pendingFrames: () => frames.size,
     flushFrames() { const pending = [...frames.values()]; frames.clear(); for (const listener of pending) listener(); },
-    dispatch, tickIntervals() { for (const callback of intervals.keys()) callback(); }, message(value) { dispatch("message", value); }, descendants(element, tag) {
+    dispatch, setSystemTheme, tickIntervals() { for (const callback of intervals.keys()) callback(); }, message(value) { dispatch("message", value); }, descendants(element, tag) {
     const out = [];
     const visit = (item) => { if (!tag || item.tagName === tag.toUpperCase()) out.push(item); for (const child of item.children) visit(child); };
     visit(element); return out;
