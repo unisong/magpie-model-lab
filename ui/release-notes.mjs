@@ -1,6 +1,17 @@
 export const releaseNotes = [
   {
-    version: '1.2.0', date: '2026-12-16',
+    version: '1.2.1', date: '2026-12-16',
+    url: 'https://github.com/unisong/magpie-model-lab/releases/tag/v1.2.1',
+    summary: '新增 HTTP 429 与瞬时网络异常可选单次退避重试，同时补齐配置导入界面对外观主题、重试开关与指纹计划的识别。',
+    sections: [{ heading: '更新', items: [
+      '429 / 瞬时网络异常可选单次重试：在「测试设置 → 高级设置」与「本地设置 → 请求控制」提供同步开关（默认关闭），覆盖鹈鹕动画、糖果测试与模型指纹的手动批次及自动计划；遇到 HTTP 429、上游 408/502/503/504/520/522/524、网络连接异常或流式响应中断时自动释放并行槽位并退避重排 1 次，同时保持零新增常驻定时器与准确用量账本记录。',
+      '重试过程透明可追踪：退避等待期间支持随时取消并清空首次尝试的半截流式缓存，卡片、结果详情与可复制诊断报告清晰标注重试次数；认证权限错误、模型拒绝、生成超时与主动取消绝不重试。',
+    ] }, { heading: '修复', items: [
+      '配置导入校验：前端本地 JSON 导入向导补齐对外观主题（theme）、瞬时异常重试（transientRetry）与指纹自动计划（fingerprint）的识别，避免导出后在页面导入时误报未知设置或无效计划。',
+    ] }],
+  },
+  {
+    version: '1.2.0', date: '2026-12-16', publishedAt: '2026-12-15T16:35:30Z',
     url: 'https://github.com/unisong/magpie-model-lab/releases/tag/v1.2.0',
     summary: '独立维护版本首个大迭代：新增 Codex / Claude Code 多客户端身份、自动测试指纹定时巡检、7 类单文件 HTML 基准场景、防背题推理变体题集与自动跟随系统亮暗主题。',
     sections: [{ heading: '更新', items: [

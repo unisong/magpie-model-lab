@@ -19,6 +19,7 @@
   - **7 类单文件 HTML 能力测试场景**：在「鹈鹕动画」测试页、常用参数与自动测试中内置 7 种考察不同能力的离线单文件 HTML 基准题（鹈鹕骑车、透明机械表擒纵、玻璃生态瓶物理模拟、等距城市交通调度、四算法排序竞速仪表盘、复古黄铜太阳系仪、霓虹雨夜水面反射），仍保留自定义提示词与 GIF 导出。
   - **防背题推理变体题集**：在「糖果测试」保留原题（答案 **21**）的同时，新增 3 道经穷举证明唯一解的变体推理题（三盒盲抽异色配对 **19**、分组钥匙配对六锁 **9**、十一环灯单灯点亮 **7**），支持单题切换或 3 题全套连测。
   - **自动跟随系统 / Magpie 宿主亮暗主题**：默认实时跟随操作系统（`prefers-color-scheme`）与 Magpie 窗口切换亮暗模式，同时支持通过右上角主题按钮或「本地设置 → 外观主题」在「跟随系统 / 固定浅色 / 固定深色」之间切换并持久化记忆。
+  - **429 / 瞬时网络异常可选单次退避重试**：在「测试设置 → 高级设置」与「本地设置 → 请求控制」提供双向同步开关（默认关闭），覆盖手动批次与自动计划；遇 HTTP 429、上游瞬时 5xx/408 或连接中断时释放并行槽位并退避重试 1 次，自动清空首次半截输出并准确记入用量账本，绝不重试认证错误、模型拒绝、超时或主动取消。
 
 ## 功能概览
 
@@ -162,6 +163,7 @@ Additional enhancements maintained in this fork:
 - **7 built-in single-file HTML benchmark scenes**: expands the Pelican Animation tab (plus presets and schedules) with 7 offline single-file HTML scenes targeting spatial motion, mechanical gearing, 2D physics, isometric traffic scheduling, sorting algorithm visualization, hierarchical orbital mechanics, and real-time neon water reflection.
 - **Anti-memorization reasoning variant suite**: keeps the original candy puzzle (answer **21**) as default and adds 3 mathematically verified exact-number logic variants (answers **19**, **9**, **7**), runnable individually or as a 3-question suite.
 - **Automatic system & host light/dark theme**: follows OS (`prefers-color-scheme`) and Magpie window theme changes in real time by default, with 3-state switching (`Auto / Light / Dark`) in the header button and Local Settings, persisted locally.
+- **Optional single backoff retry for HTTP 429 & transient network errors**: opt-in toggle synced between Advanced Settings and Local Settings → Request Controls across manual batches and scheduled runs; releases concurrency slots on 429, transient upstream 408/5xx, or socket/SSE drops before retrying once with clean buffer reset and accurate usage accounting.
 
 Model Lab is a Magpie plugin for comparing models across your configured providers and accounts, including multiple API keys for the same model.
 
