@@ -2,7 +2,7 @@ import { generationTimeoutFromSeconds } from '../lib/test-parameters.mjs';
 import { accountLabel } from '../lib/targets.mjs';
 
 export function createLabTools({ document, $, api, settingsUI, openDrawer, closeDrawer, confirmAction, models, records, filteredIds, readFilters, setFilters, onUpdated }) {
-  let capabilities = {}, generation = 0;
+  let capabilities = {}, generation = 0, syncRetryControl = null;
   const node = (tag, value, className = '') => { const out = document.createElement(tag); out.className = className; if (value !== undefined) out.textContent = value; return out; };
   const button = (value, action, className = '') => { const out = node('button', value, className); out.type = 'button'; out.addEventListener('click', action); return out; };
   const field = (parent, label, value = '', type = 'text') => { const row = node('label', undefined, 'editor-field'), input = node('input'); input.type = type; input.value = String(value ?? ''); input.setAttribute('aria-label', label); if (type === 'number') { input.min = '0'; input.step = '1'; } row.append(node('span', label), input); parent.append(row); return input; };
@@ -155,6 +155,31 @@ export function createLabTools({ document, $, api, settingsUI, openDrawer, close
       ruleFeedback.textContent = ''; current.updateControls(); (provider || a).focus(); await load();
     }
     render(); lock(false);
+    const retryBody = section(content, '瞬时异常重试');
+    const retryCheck = check(retryBody, '429 / 瞬时网络异常自动退避重试 1 次', Boolean(settingsUI.snapshot().transientRetry));
+    const retryFeedback = status(retryBody);
+    retryBody.append(node('p', '开启后，遇到 HTTP 429 限流、上游 408/502/503/504 网关异常或网络连接中断时，自动释放并行槽位、退避排队并重试 1 次（同时作用于手动批次与自动计划；认证错误、模型拒绝、超时与主动取消不会重试）。', 'help'));
+    retryCheck.disabled = Boolean(settingsUI.snapshot().recoveryError);
+    syncRetryControl = () => {
+      if (!retryCheck.isConnected) { syncRetryControl = null; return; }
+      retryCheck.checked = Boolean(settingsUI.snapshot().transientRetry);
+      retryCheck.disabled = Boolean(settingsUI.snapshot().recoveryError);
+    };
+    retryCheck.addEventListener('change', async () => {
+      const desired = retryCheck.checked;
+      retryCheck.disabled = true; retryFeedback.textContent = '正在保存…';
+      try {
+        const result = await settingsUI.savePatch({ transientRetry: desired });
+        if (!content.isConnected) return;
+        if (result.state !== 'saved') { retryCheck.checked = Boolean(settingsUI.snapshot().transientRetry); retryFeedback.textContent = result.message || '保存尚未确认，请稍后再试。'; return; }
+        retryFeedback.textContent = desired ? '已开启：429 与瞬时网络异常将自动退避重试 1 次。' : '已关闭自动重试。';
+        afterSave?.();
+      } catch (err) {
+        if (content.isConnected) { retryCheck.checked = Boolean(settingsUI.snapshot().transientRetry); retryFeedback.textContent = err.message; }
+      } finally {
+        if (content.isConnected) retryCheck.disabled = Boolean(settingsUI.snapshot().recoveryError);
+      }
+    });
   }
 
   function queueSettings(content) {
@@ -165,7 +190,7 @@ export function createLabTools({ document, $, api, settingsUI, openDrawer, close
       if (refreshButton.disabled || !body.isConnected) return; refreshButton.disabled = true;
       try {
         const value = await api('api/queue/status'); if (!body.isConnected) return; summary.replaceChildren();
-        const labels = { concurrency: '等待本批并行空位', provider_limit: '等待供应商并行空位', account_limit: '等待账号并行空位', cooldown: '等待请求间隔或限流恢复', queue_storage: '本地等待状态不可写' };
+        const labels = { concurrency: '等待本批并行空位', provider_limit: '等待供应商并行空位', account_limit: '等待账号并行空位', cooldown: '等待请求间隔或限流恢复', retry_backoff: '等待瞬时异常退避重试', queue_storage: '本地等待状态不可写' };
         if (value.recoveryError) summary.append(node('p', value.recoveryError, 'form-error'));
         summary.append(node('p', value.queued?.length || value.cooldowns?.length ? `${value.queued?.length || 0} 个请求排队${value.cooldowns?.length ? ` · ${value.cooldowns.length} 个目标等待限流恢复` : ''}` : '当前没有排队请求或限流等待。', 'help'));
         for (const item of (value.queued || []).slice(0, 100)) {
@@ -180,7 +205,7 @@ export function createLabTools({ document, $, api, settingsUI, openDrawer, close
           else if (label.startsWith('account:')) { try { const [provider, account] = JSON.parse(label.slice(8)); label = `固定账号 · ${providerName(provider)} · ${accountLabel(records().find(run => run.provider === provider && run.accountTarget?.id === account)?.accountTarget) || accountLabel({ mode: 'pinned', id: account })}`; } catch {} }
           summary.append(node('p', `${label} · 等待至 ${new Date(cooling.until).toLocaleString('zh-CN')}`, 'help'));
         }
-        if (value.cooldowns?.length) summary.append(node('p', '收到 HTTP 429 后自动等待恢复，不自动重试已失败的请求。', 'help'));
+        if (value.cooldowns?.length) summary.append(node('p', settingsUI.snapshot().transientRetry ? '收到 HTTP 429 或瞬时网络异常后自动退避等待，每个请求最多自动重试 1 次。' : '收到 HTTP 429 后自动等待恢复，不自动重试已失败的请求。', 'help'));
       } catch (error) { if (body.isConnected) summary.textContent = error.message; }
       finally { if (body.isConnected) refreshButton.disabled = false; }
     }
@@ -281,8 +306,8 @@ export function createLabTools({ document, $, api, settingsUI, openDrawer, close
   function openConfigImport() {
     const panel = opening('导入配置', $('local-settings')), body = panel.content, file = field(body, '选择配置 JSON · 最大 2 MiB', '', 'file'); file.accept = '.json,application/json';
     const choicesHost = node('div', undefined, 'phase-import-choices'), previewHost = node('div', undefined, 'phase-import-preview'), feedback = status(body); body.append(choicesHost, previewHost);
-    const settingLabels = { manual: '手动参数', presets: '常用参数方案', retention: '历史保留', progressNotice: '运行提醒', queue: '请求控制' };
-    const planLabels = { candy: '糖果计划', pelican: '动画计划' };
+    const settingLabels = { manual: '手动参数', presets: '常用参数方案', retention: '历史保留', progressNotice: '运行提醒', queue: '请求控制', theme: '外观主题', transientRetry: '瞬时异常重试' };
+    const planLabels = { candy: '糖果计划', pelican: '动画计划', fingerprint: '指纹计划' };
     const actionLabels = { add: '新增', keep: '保留本地', overwrite: '覆盖参数', skip: '跳过' };
     const issueLabels = { binding: '需要选择账号绑定', fingerprint_binding: '需要选择旧指纹账号绑定', duplicate_target: '目标重复，请跳过其中一个', model_unavailable: '模型当前不可用', account_unavailable: '账号当前不可用' };
     const object = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -424,5 +449,5 @@ export function createLabTools({ document, $, api, settingsUI, openDrawer, close
       } catch (error) { filterStatus.textContent = error.message; }
     }, 'primary'), button('清除筛选', () => { setFilters({}, true); for (const input of [model, account, from, to, note]) input.value = ''; result.value = protectedValue.value = ''; filterStatus.textContent = '筛选已清除'; }));
   }
-  return { load(boot) { capabilities = boot; }, appendLocal, openHistoryFilters };
+  return { load(boot) { capabilities = boot; }, appendLocal, openHistoryFilters, syncSettings() { syncRetryControl?.(); } };
 }

@@ -93,6 +93,8 @@
             <p id="concurrency-help" class="help">0 = 不设并行上限</p></div></div>
             <div id="generation-api-row" class="option-row"><label for="generation-api">请求接口</label><select id="generation-api"><option value="auto">自动匹配模型</option><option value="responses">Responses</option><option value="chat_completions">Chat Completions</option><option value="messages">Messages</option></select></div>
             <p id="generation-api-help" class="help">默认按模型目录标记选择接口；遇到供应商兼容问题时可手动切换。</p>
+            <label id="transient-retry-row" class="check-row" hidden><input id="transient-retry" type="checkbox" aria-describedby="transient-retry-help"><span>429 / 瞬时网络异常自动重试 1 次</span></label>
+            <p id="transient-retry-help" class="help" hidden>遇 HTTP 429、502/503/504 或连接中断自动退避重排 1 次，同时作用于手动与自动测试。</p>
             <div id="experiment-controls" class="phase-settings-group phase-experiment-settings" hidden>
               <div class="settings-field"><div class="token-row"><label for="repeat-count">重复测试</label><div><input id="repeat-count" type="number" min="1" step="1" value="1" aria-describedby="repeat-help"><span>轮</span></div></div>
               <p id="repeat-help" class="help">输入正整数，不设轮数上限。每个模型与账号组合执行指定轮数，结果按组合连续排列。</p></div>

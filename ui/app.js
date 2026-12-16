@@ -51,7 +51,7 @@ import { createChangelog } from './changelog.mjs';
   const annotationByRun = new Map(), annotationRevisions = new Map();
   const annotationLocalRevisions = new Map(); let notesAvailable = false, historyFilters = {};
   let annotationRevision = 0, annotationsAvailable = false, annotationsError = "", cleanupPaused = false, localSettingsPanel = null, localRetentionDraft = null;
-  let updateParameterRecovery = null;
+  let updateParameterRecovery = null, syncLabToolsSettings = () => {};
   const settingsKind = view => view === "current" ? "pelican" : view;
   const tokenLabel = value => value === 0 ? "不设输出上限" : `${value ?? 64000} Token`;
   const timeoutLabel = value => value === 0 ? "不设超时" : `超时 ${(value ?? 600000) / 1000} 秒`;
@@ -103,7 +103,7 @@ import { createChangelog } from './changelog.mjs';
     $("candy-source").hidden = true;
   }
   const questionName = task => questionCatalog.find(suite => suite.id === task.suiteId && suite.version === task.suiteVersion)?.questions.find(question => question.id === task.questionId)?.name || (task.suiteId === 'reasoning-basics' ? { arithmetic: '括号与乘法（旧记录）', inventory: '库存变化（旧记录）', deduction: '条件推理（旧记录）' }[task.questionId] : '') || task.questionId;
-  const runCaption = run => [run.task && (run.task.suiteId !== 'shape-choice' || run.experiment?.repeatCount > 1) ? questionName(run.task) : '', run.experiment?.repeatCount > 1 && Number.isInteger(run.repetitionIndex) ? `第 ${run.repetitionIndex + 1}/${run.experiment.repeatCount} 轮` : ''].filter(Boolean).join(' · ');
+  const runCaption = run => [run.task && (run.task.suiteId !== 'shape-choice' || run.experiment?.repeatCount > 1) ? questionName(run.task) : '', run.experiment?.repeatCount > 1 && Number.isInteger(run.repetitionIndex) ? `第 ${run.repetitionIndex + 1}/${run.experiment.repeatCount} 轮` : '', active(run) && run.status === 'queued' && run.retryCount > 0 ? '瞬时异常退避重试中（第 2 次尝试）' : run.retryCount > 0 ? `已自动重试 ${run.retryCount} 次` : ''].filter(Boolean).join(' · ');
   const candyVerdict = run => run.status === "completed" ? readGrade(run)?.verdict || "review" : "incomplete";
   const candyVerdictLabel = run => ({ match: "答案匹配", mismatch: "答案不符", review: "待复核", incomplete: ({ error: "请求失败", cancelled: "已取消", interrupted: "已中断", truncated: "已截断" })[run.status] || "未完成" })[candyVerdict(run)];
   let favoritesAvailable = false, candyAvailable = false;
@@ -278,6 +278,13 @@ import { createChangelog } from './changelog.mjs';
   }, onStateChange(value) {
     $("local-settings").hidden = !value.capabilities.memory; $("settings-feedback").hidden = !value.capabilities.memory;
     $("settings-retry").disabled = Boolean(value.recoveryError);
+    if ($("transient-retry-row")) $("transient-retry-row").hidden = !value.capabilities.memory;
+    if ($("transient-retry-help")) $("transient-retry-help").hidden = !value.capabilities.memory;
+    if ($("transient-retry")) {
+      $("transient-retry").checked = Boolean(value.transientRetry);
+      $("transient-retry").disabled = Boolean(value.recoveryError);
+    }
+    syncLabToolsSettings();
     $("history-retention").disabled = !value.capabilities.retention || cleanupPaused;
     $("preset-controls").hidden = $("manage-presets").hidden = !value.capabilities.presets;
     renderPresetCatalog();
@@ -878,8 +885,13 @@ import { createChangelog } from './changelog.mjs';
   function updateRun(value, updateHistory = true) {
     if (removed.has(value.id)) return;
     const prior = runs.get(value.id) || {};
-    if (prior.status && value.status === "queued" && prior.status !== "queued") return;
+    const retried = (value.retryCount || 0) > (prior.retryCount || 0);
+    if (!retried && prior.status && value.status === "queued" && prior.status !== "queued") return;
     if (prior.status && !active(prior) && ["queued", "running"].includes(value.status)) return;
+    if (retried && value.kind !== "fingerprint") {
+      prior.content = ""; prior.reasoning = ""; prior.contentChars = 0; prior.reasoningChars = 0;
+      prior.firstContentMs = null; delete prior.usage; delete prior.tokens;
+    }
     const changed = Object.hasOwn(value, "status") && value.status !== prior.status;
     if (value.kind === "fingerprint" && Number.isFinite(value.revision) && Number.isFinite(prior.revision) && value.revision < prior.revision) return;
     const historyChanged = !prior.id || ["status", "batchId", "roundId", "scheduledAt", "createdAt", "model", "modelName", "source", "kind"].some(key => Object.hasOwn(value, key) && value[key] !== prior[key]);
@@ -1477,6 +1489,7 @@ import { createChangelog } from './changelog.mjs';
     const generationApi = ({ responses: "Responses", chat_completions: "Chat Completions", messages: "Messages" })[run.api] || "Chat Completions";
     const runIdentity = readClientIdentity(run);
     const identitySuffix = runIdentity !== "default" ? ` · ${clientIdentityLabel(runIdentity)} 身份` : "";
+    const retrySuffix = run.retryCount > 0 ? ` · 已自动重试 ${run.retryCount} 次` : "";
     let output = run.content || "", placeholder = run.loadError ? "读取失败" : active(run) ? "等待结果…" : run.loaded ? "暂无输出" : "正在读取…";
     if (kind === "pelican") {
       if (mode !== "content") output = run.html || "";
@@ -1491,18 +1504,18 @@ import { createChangelog } from './changelog.mjs';
         preview.frame.src = url; preview.zone.append(preview.frame); fitPreview(preview);
       }
       detail.source.hidden = Boolean(url); card.play.hidden = run.status !== "completed" || mode !== "preview";
-      text(detail.parameters, `${parameters} · ${generationApi}${identitySuffix}`); text(detail.file, run.files?.html || run.files?.response);
+      text(detail.parameters, `${parameters} · ${generationApi}${identitySuffix}${retrySuffix}`); text(detail.file, run.files?.html || run.files?.response);
     } else if (kind === "fingerprint") {
       const info = run.fingerprint || {};
       output = mode === "route" ? JSON.stringify((run.samples || []).map(sample => sample.provenance || {}), null, 2) : mode === "analysis" ? (run.analysis ? JSON.stringify(run.analysis, null, 2) : "") :
-        (run.samples || []).map((sample, index) => `采样 ${index + 1} · ${sample.count ?? "—"}/${sample.expected_count ?? run.challenges?.[index]?.expected_count ?? "—"} · ${sampleStates[sample.state] || "状态不可用"}\n${sample.raw_text || "暂无回答"}${sample.error ? "\n" + sample.error : ""}`).join("\n\n");
+        (run.samples || []).map((sample, index) => `采样 ${index + 1} · ${sample.count ?? "—"}/${sample.expected_count ?? run.challenges?.[index]?.expected_count ?? "—"} · ${sampleStates[sample.state] || "状态不可用"}${sample.retryCount > 0 ? ` · 已重试 ${sample.retryCount} 次` : ""}\n${sample.raw_text || "暂无回答"}${sample.error ? "\n" + sample.error : ""}`).join("\n\n");
       if (run.analysis !== detail.renderedAnalysis) {
         detail.renderedAnalysis = run.analysis; detail.ranking.replaceChildren();
         for (const [index, item] of (run.analysis?.results || []).slice(0, 5).entries()) { const row = node("div", "ranking-row"), name = item.display_name || item.model || "未命名候选"; row.title = item.model || name;
           row.append(node("span", "", `${index + 1}. ${name}`), node("span", "", Number.isFinite(item.probability) ? `${(item.probability * 100).toFixed(1)}%` : Number.isFinite(item.score) ? `分数 ${item.score.toFixed(2)}` : "—")); detail.ranking.append(row); }
       }
       const probability = info.probability == null ? "概率不可用" : `库内概率 ${(info.probability * 100).toFixed(1)}%`;
-      text(detail.parameters, `${parameters} · ${run.api || "自动接口"}${identitySuffix}\n${probability} · ${info.verified ? "路由已核实" : "路由未核实"}\n参考库 ${run.bank?.builtAt || "—"}\n${run.bank?.sha256 || ""}\n候选仅供参考库内比较，不能证明模型身份。`);
+      text(detail.parameters, `${parameters} · ${run.api || "自动接口"}${identitySuffix}${retrySuffix}\n${probability} · ${info.verified ? "路由已核实" : "路由未核实"}\n参考库 ${run.bank?.builtAt || "—"}\n${run.bank?.sha256 || ""}\n候选仅供参考库内比较，不能证明模型身份。`);
       text(detail.file, run.files?.samples || run.files?.metadata);
     } else {
       if (detail.cancel) detail.cancel.hidden = !active(run);
@@ -1512,7 +1525,7 @@ import { createChangelog } from './changelog.mjs';
       if (mode === "reasoning") { output = run.reasoning || ""; if (run.loaded && !active(run)) placeholder = "暂无思考内容"; }
       if (mode === "params") output = `${parameters}\n题目 ${run.task ? `${questionName(run.task)} · ${run.task.suiteId} v${run.task.suiteVersion} / ${run.task.questionId}` : run.candy?.version || "—"}${run.promptHash ? `\n${run.promptHash}` : ""}${run.prompt ? `\n\n${run.prompt}` : ""}`;
       const ruleLabel = run.task?.graderId === 'finite-enum' ? '按最终选项核对' : '按最终数字核对';
-      text(detail.parameters, `${runCaption(run) ? runCaption(run) + '。' : ''}${ruleLabel}，推理过程需人工复核。\n请求接口：${generationApi}${identitySuffix}`);
+      text(detail.parameters, `${runCaption(run) ? runCaption(run) + '。' : ''}${ruleLabel}，推理过程需人工复核。\n请求接口：${generationApi}${identitySuffix}${retrySuffix}`);
     }
     text(detail.source, mode === "preview" ? placeholder : output || placeholder);
     text(detail.parameters, `${detail.parameters.textContent}\n${apiSelectionText(run.apiSelection)}`);
@@ -1552,8 +1565,9 @@ import { createChangelog } from './changelog.mjs';
       if (!active(run) && active(detail)) {
         run.loading = false; renderShown(id); return;
       }
-      if (run.status === "running" && detail.status === "queued") { detail.status = "running"; detail.startedAt = run.startedAt; }
-      if ((detail.usageRevision || 0) < (run.usageRevision || 0)) {
+      const detailRetried = (detail.retryCount || 0) > (run.retryCount || 0);
+      if (!detailRetried && run.status === "running" && detail.status === "queued") { detail.status = "running"; detail.startedAt = run.startedAt; }
+      if (!detailRetried && (detail.usageRevision || 0) < (run.usageRevision || 0)) {
         for (const key of ["usage", "tokens", "usageRevision"]) detail[key] = run[key];
       }
       // A detail snapshot may have been captured before later streaming chunks arrived.
@@ -1561,7 +1575,7 @@ import { createChangelog } from './changelog.mjs';
         if (typeof detail[field] !== "string") continue;
         const previous = run[field] || "", total = run[count] || previous.length;
         const snapshotLength = detail[field].length;
-        if (active(detail) && total > snapshotLength) {
+        if (!detailRetried && active(detail) && total > snapshotLength) {
           const suffixStart = total - previous.length;
           detail[field] += previous.slice(Math.max(0, snapshotLength - suffixStart));
           detail[count] = total;
@@ -1723,6 +1737,7 @@ import { createChangelog } from './changelog.mjs';
     models: () => [...models.values()], records: () => [...runs.values()], readFilters: () => historyFilters,
     filteredIds: () => [...runs.values()].filter(run => (!$('history-source').value || ($('history-source').value === 'automatic' ? run.source === 'automatic' : $('history-source').value === 'favorites' ? run.favoriteId && run.source !== 'automatic' : !run.favoriteId && run.source !== 'automatic')) && historyMatches(run, annotationByRun.get(run.id), { ...historyFilters, text: $('history-search').value, ...($('history-filter').value ? { kind: $('history-filter').value } : {}) })).map(run => run.id),
     setFilters: (filters, clear) => { historyFilters = filters; if (clear) $('history-search').value = ''; renderHistory(); }, onUpdated: async () => { await favoritesUI.refresh(); renderHistory(); } });
+  syncLabToolsSettings = () => labTools.syncSettings?.();
   $('history-tools').addEventListener('click', () => labTools.openHistoryFilters());
   const tabViews = ["current", "fingerprint", "candy", "favorites", "history"];
   for (const [index, name] of tabViews.entries()) {
@@ -1910,6 +1925,20 @@ import { createChangelog } from './changelog.mjs';
   for (const id of ["max-tokens", "generation-timeout", "concurrency", "prompt"]) $(id).addEventListener("input", () => { settingsUI.changed(); updateApiHelp(); });
   for (const id of ["fp-api", "fp-tier", "fp-strict", "generation-api"]) $(id).addEventListener("change", () => { settingsUI.changed(); updateApiHelp(); });
   $("client-identity").addEventListener("change", () => { settingsUI.changed(); updateClientIdentityHelp(); });
+  $("transient-retry")?.addEventListener("change", async () => {
+    const control = $("transient-retry"), desired = control.checked;
+    if (!settingsUI.snapshot().capabilities.memory || settingsUI.snapshot().recoveryError) { control.checked = Boolean(settingsUI.snapshot().transientRetry); return; }
+    control.disabled = true;
+    try {
+      const result = await settingsUI.savePatch({ transientRetry: desired });
+      if (result.state !== "saved") control.checked = Boolean(settingsUI.snapshot().transientRetry);
+    } catch (err) {
+      control.checked = Boolean(settingsUI.snapshot().transientRetry);
+      notice(err.message);
+    } finally {
+      control.disabled = Boolean(settingsUI.snapshot().recoveryError);
+    }
+  });
   addEventListener("pagehide", () => { settingsUI.flush(); settingsUI.dispose(); });
   addEventListener("pointerdown", event => { if (!$("cleanup-calendar").hidden && !$("cleanup-calendar").contains(event.target) && !$("choose-date").contains(event.target)) closeCalendar(); });
   addEventListener("focusin", event => { if (!$("cleanup-calendar").hidden && !$("cleanup-calendar").contains(event.target) && !$("choose-date").contains(event.target)) closeCalendar(); });
