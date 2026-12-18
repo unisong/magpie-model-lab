@@ -5,7 +5,7 @@ const clone = value => structuredClone(value);
 const kinds = ["pelican", "candy", "fingerprint"];
 export function createSettingsUI({ api, defaultPrompt = "", readFields, writeFields, setSaveStatus = () => {}, onStateChange = () => {}, timers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) } }) {
   let kind = "pelican", revision = 0, sequence = 0, presetGeneration = 0, debounce, job = null, failedJob = null, pendingCommand = null, stopped = false, disposed = false, state = "saved", message = "", recoveryError = "";
-  let capabilities = { memory: false }, server = { manual: Object.fromEntries(kinds.map(k => [k, parameterDefaults(k, defaultPrompt)])), retention: { days: 7 }, progressNotice: { enabled: true }, theme: "auto", transientRetry: false, presets: [], presetCatalog: [] };
+  let capabilities = { memory: false }, server = { manual: Object.fromEntries(kinds.map(k => [k, parameterDefaults(k, defaultPrompt)])), retention: { days: 7 }, progressNotice: { enabled: true }, theme: "auto", transientRetry: false, clientIdentityByProvider: {}, presets: [], presetCatalog: [] };
   const drafts = new Map(), dirty = new Map();
   const status = (next, detail = "") => { state = next; message = detail; setSaveStatus({ state, message, revision, kind }); onStateChange(snapshot()); };
   const snapshot = () => ({ ...clone(server), revision, capabilities: { ...capabilities }, dirty: [...dirty.keys()], state, message, recoveryError });
@@ -22,9 +22,10 @@ export function createSettingsUI({ api, defaultPrompt = "", readFields, writeFie
   function applyServer(value) {
     if (!value || value.revision < revision) return;
     revision = value.revision;
-    for (const key of ["retention", "progressNotice", "presets", "presetCatalog", 'queue', 'theme', 'transientRetry']) if (value[key] !== undefined) server[key] = clone(value[key]);
+    for (const key of ["retention", "progressNotice", "presets", "presetCatalog", 'queue', 'theme', 'transientRetry', 'clientIdentityByProvider']) if (value[key] !== undefined) server[key] = clone(value[key]);
     if (value.manual && value.theme === undefined && Object.hasOwn(value, "revision")) server.theme = "auto";
     if (value.manual && value.transientRetry === undefined && Object.hasOwn(value, "revision")) server.transientRetry = false;
+    if (value.manual && value.clientIdentityByProvider === undefined && Object.hasOwn(value, "revision")) server.clientIdentityByProvider = {};
     if (value.presets) server.presetCatalog = value.presets.map(({ id, name, kind, createdAt, updatedAt }) => ({ id, name, kind, createdAt, updatedAt }));
     for (const k of kinds) if (value.manual?.[k]) {
       server.manual[k] = clone(value.manual[k]);
@@ -65,7 +66,7 @@ export function createSettingsUI({ api, defaultPrompt = "", readFields, writeFie
     }
     if (patch.presetDelete) return remote.presets.some(p => p.id === patch.presetDelete.id) ? same(remote.presets.find(p => p.id === patch.presetDelete.id), current.base.presets.find(p => p.id === patch.presetDelete.id)) ? "unchanged" : "conflict" : "applied";
     const groups = Object.keys(patch);
-    const readGroup = (obj, group) => group === "theme" ? (obj.theme || "auto") : group === "transientRetry" ? Boolean(obj.transientRetry) : obj[group];
+    const readGroup = (obj, group) => group === "theme" ? (obj.theme || "auto") : group === "transientRetry" ? Boolean(obj.transientRetry) : group === "clientIdentityByProvider" ? (obj.clientIdentityByProvider || {}) : obj[group];
     if (groups.every(group => same(readGroup(remote, group), patch[group]))) return "applied";
     return groups.every(group => same(readGroup(remote, group), readGroup(current.base, group))) ? "unchanged" : "conflict";
   }

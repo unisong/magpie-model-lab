@@ -1,6 +1,7 @@
 import { batchKey, historyBatches, historyTime, recentTestBatches } from '../lib/history-groups.mjs';
 import { renderDailyHistory } from './history-preview.mjs';
 import { createBatchRetest } from './batch-retest.mjs';
+import { createBatchCompare } from './batch-compare.mjs';
 import { openRetestDrawer } from './retest.mjs';
 import { failureInfo, requestDiagnosticReport } from '../lib/diagnostics.mjs';
 import { API_LABELS, resolveApi, apiSelectionText } from '../lib/api-protocol.mjs';
@@ -48,6 +49,7 @@ import { createChangelog } from './changelog.mjs';
   let executionView = "current", creating = false, addingFavorites = false, fingerprintAvailable = false, batchCancel = false, cancelAllAvailable = false, stoppingAll = false, batchExport = false, retestAvailable = false, bankUpdating = false, cachedAccounts = [], accountsLoaded = false, accountsLoading = false;
   const concurrencyDrafts = { current: "2", fingerprint: "3", candy: "3" };
   const rememberedEfforts = { pelican: {}, candy: {}, fingerprint: {} };
+  let providerClientIdentities = {}, providerIdentityRevision = -1;
   const annotationByRun = new Map(), annotationRevisions = new Map();
   const annotationLocalRevisions = new Map(); let notesAvailable = false, historyFilters = {};
   let annotationRevision = 0, annotationsAvailable = false, annotationsError = "", cleanupPaused = false, localSettingsPanel = null, localRetentionDraft = null;
@@ -55,7 +57,7 @@ import { createChangelog } from './changelog.mjs';
   const settingsKind = view => view === "current" ? "pelican" : view;
   const tokenLabel = value => value === 0 ? "不设输出上限" : `${value ?? 64000} Token`;
   const timeoutLabel = value => value === 0 ? "不设超时" : `超时 ${(value ?? 600000) / 1000} 秒`;
-  const concurrencyLabel = run => run.concurrency === 0 ? "不设并行上限" : `并行 ${run.concurrency ?? (run.kind === "fingerprint" || run.kind === "candy" ? 3 : 2)}`;
+  const concurrencyLabel = run => run.concurrency === 0 ? "不设并行上限" : `单站点并行 ${run.concurrency ?? (run.kind === "fingerprint" || run.kind === "candy" ? 3 : 2)}`;
   const kindLabel = kind => ({ pelican: "动画", fingerprint: "指纹", candy: "糖果" })[kind || "pelican"];
   const questionCatalog = suiteCatalog();
   const detailedSuites = suiteQuestionDetails();
@@ -284,6 +286,16 @@ import { createChangelog } from './changelog.mjs';
       $("transient-retry").checked = Boolean(value.transientRetry);
       $("transient-retry").disabled = Boolean(value.recoveryError);
     }
+    if (value.revision !== providerIdentityRevision && value.state !== "pending") {
+      providerIdentityRevision = value.revision;
+      providerClientIdentities = { ...(value.clientIdentityByProvider || {}) };
+      if ($("selected-models")) {
+        for (const control of $("selected-models").querySelectorAll(".selected-identity-select")) {
+          const provider = control.dataset.provider || "";
+          control.value = Object.hasOwn(providerClientIdentities, provider) ? providerClientIdentities[provider] : "";
+        }
+      }
+    }
     syncLabToolsSettings();
     $("history-retention").disabled = !value.capabilities.retention || cleanupPaused;
     $("preset-controls").hidden = $("manage-presets").hidden = !value.capabilities.presets;
@@ -447,11 +459,28 @@ import { createChangelog } from './changelog.mjs';
     return all && provider ? `${short} · ${provider}` : short;
   }
 
+  function currentVisibleModels() {
+    const provider = $("provider").value;
+    const needle = $("model-search").value.toLowerCase().trim();
+    return [...models.values()].filter((m) => (!provider || m.provider === provider) && (m.id + " " + m.name + " " + m.providerName).toLowerCase().includes(needle));
+  }
+
+  function updateSelectVisibleButton(matches = currentVisibleModels()) {
+    const control = $("select-visible-models");
+    if (!control) return;
+    if (!matches.length) { control.hidden = true; return; }
+    control.hidden = false;
+    const selectedCount = matches.filter(m => selected.has(m.id)).length;
+    const allSelected = selectedCount === matches.length;
+    text(control, allSelected ? `取消当前 (${matches.length})` : `全选当前 (${matches.length})`);
+    control.setAttribute("aria-pressed", String(allSelected));
+    control.title = allSelected ? "取消勾选当前筛选列表中的全部模型" : `一键勾选当前筛选列表中的全部模型（${matches.length - selectedCount} 个未选）`;
+  }
+
   function renderModels() {
     const provider = $("provider").value;
     $("model-search").disabled = !models.size;
-    const needle = $("model-search").value.toLowerCase().trim();
-    const matches = [...models.values()].filter((m) => (!provider || m.provider === provider) && (m.id + " " + m.name + " " + m.providerName).toLowerCase().includes(needle));
+    const matches = currentVisibleModels();
     const container = $("model-list"); container.replaceChildren();
     container.dataset.all = String(!provider);
     for (const model of matches) {
@@ -468,6 +497,7 @@ import { createChangelog } from './changelog.mjs';
     }
     if (!matches.length) container.append(node("p", "help model-count", !models.size ? "模型列表暂不可用，请刷新" : "没有匹配的模型"));
     text($("model-visible-count"), `${matches.length} 个可选`);
+    updateSelectVisibleButton(matches);
   }
 
   function renderSelected() {
@@ -508,8 +538,36 @@ import { createChangelog } from './changelog.mjs';
         account.addEventListener("input", () => selectedAccounts.set(id, account.value.trim()));
         accountRow.append(account, datalist); row.append(accountRow);
       }
+      if (model.provider) {
+        const idRow = node("div", "selected-identity-row");
+        const idLabel = node("span", "selected-identity-label", "身份");
+        const idSelect = document.createElement("select");
+        idSelect.className = "selected-identity-select";
+        idSelect.dataset.provider = model.provider;
+        idSelect.setAttribute("aria-label", `${model.providerName || model.provider} 的客户端身份`);
+        idSelect.title = "按供应商单独覆盖客户端身份，选择“沿用全局”则使用下方测试设置的客户端身份";
+        for (const [val, txt] of [["", "沿用全局"], ...CLIENT_IDENTITY_CHOICES]) {
+          const opt = node("option", "", txt); opt.value = val; idSelect.append(opt);
+        }
+        idSelect.value = Object.hasOwn(providerClientIdentities, model.provider) ? providerClientIdentities[model.provider] : "";
+        idSelect.addEventListener("change", () => {
+          const nextVal = idSelect.value;
+          const nextMap = { ...providerClientIdentities };
+          if (!nextVal) delete nextMap[model.provider]; else nextMap[model.provider] = nextVal;
+          providerClientIdentities = nextMap;
+          for (const other of container.querySelectorAll(".selected-identity-select")) {
+            if (other !== idSelect && other.dataset.provider === model.provider) other.value = nextVal;
+          }
+          if (settingsUI.snapshot().capabilities.memory && !settingsUI.snapshot().recoveryError) {
+            settingsUI.savePatch({ clientIdentityByProvider: nextMap }).catch(err => notice(err.message));
+          }
+        });
+        idRow.append(idLabel, idSelect);
+        row.append(idRow);
+      }
     }
     experimentControls.update();
+    updateSelectVisibleButton();
   }
 
   function renderAccountOptions(datalist) {
@@ -770,18 +828,59 @@ import { createChangelog } from './changelog.mjs';
     dailyPreview?.revealRun?.(id); locateResultCard(id, "history"); rememberView({ history: id });
   }
 
-  function makeBatchRetest() {
-    const retest = createBatchRetest(document, { onRetest: openRetest, onSource: openSourceRecord });
+  function makeBatchRetest(allowQuickAbnormal = false) {
+    const retest = createBatchRetest(document, { onRetest: openRetest, ...(allowQuickAbnormal ? { onRetestAbnormal: quickRetestAbnormal } : {}), onSource: openSourceRecord });
     retest.setBusy(creating); return retest;
   }
 
   function refreshBatchRetest(name) {
     const view = views[name], actions = $(`${name}-batch-actions`), sourceHost = $(`${name}-batch-source`); if (!actions) return;
     const members = view.ids.map(id => runs.get(id)).filter(Boolean), automatic = name === "history" && members.some(run => run.source === "automatic");
-    if (!view.retest) { view.retest = makeBatchRetest(); actions.prepend(view.retest.button); sourceHost.append(view.retest.source); }
+    if (!view.retest) {
+      view.retest = makeBatchRetest(true);
+      actions.prepend(view.retest.button);
+      actions.prepend(view.retest.abnormalButton);
+      sourceHost.append(view.retest.source);
+    }
     const source = members.find(run => run.retest)?.retest;
     view.retest.update(automatic ? [] : members, { canRetest: retestAvailable, sourceAvailable: runs.has(source?.sourceRunId) });
     sourceHost.hidden = view.retest.source.hidden;
+    refreshBatchCompare(name, automatic ? [] : members);
+  }
+
+  function refreshBatchCompare(name, members = null) {
+    const view = views[name], host = $(`${name}-batch-compare`); if (!host) return;
+    const list = members ?? view.ids.map(id => runs.get(id)).filter(Boolean);
+    const group = name === "history" ? historyGroups.get(view.batchId) : null;
+    const hideForDaily = Boolean(group?.source === "automatic" && ["candy", "pelican"].includes(group.kind));
+    if (!view.compare) {
+      view.compare = createBatchCompare(document, { resultNames, onSelect: id => locateResultCard(id, name) });
+      host.append(view.compare.root);
+    }
+    view.compare.update(hideForDaily ? [] : list);
+    host.hidden = view.compare.root.hidden;
+  }
+
+  async function quickRetestAbnormal(runIds, origin) {
+    if (!retestAvailable || creating || !runIds.length) return;
+    creating = true; updateSettings();
+    try {
+      const preview = await api("api/retests/preview", { method: "POST", body: JSON.stringify({ runIds }) });
+      const items = preview?.items || [];
+      if (!items.length || items.some(item => !item.available)) {
+        creating = false; updateSettings();
+        return openRetest(runIds, origin);
+      }
+      const result = await api("api/retests", { method: "POST", body: JSON.stringify({ runIds, operationId: crypto.randomUUID() }) });
+      for (const run of result.runs || []) updateRun(run, false);
+      renderHistory();
+      if (result.runs?.length) {
+        const kind = result.runs[0].kind || "pelican", target = kind === "pelican" ? "current" : kind;
+        setView(target); showBatch(result.batchId, target); $(views[target].scroll).scrollTop = 0;
+      }
+      notice("");
+    } catch (err) { notice(`复测未创建：${err.message}`); }
+    finally { creating = false; updateSettings(); }
   }
 
   function openRetest(runIds, origin) {
@@ -819,21 +918,42 @@ import { createChangelog } from './changelog.mjs';
     control.setAttribute("aria-label", detail);
   }
 
+  async function cancelBatchGroup(batchId, memberIds = []) {
+    if (batchCancel && batchId && !batchId.startsWith("daily:")) {
+      const body = await api(`api/batches/${batchId}/cancel`, { method: "POST" });
+      for (const run of body.runs || []) updateRun(run, false);
+      renderHistory();
+      return;
+    }
+    const ids = memberIds.length ? memberIds : [...runs.values()].filter(run => batchKey(run) === batchId && active(run)).map(run => run.id);
+    for (const id of ids) if (active(runs.get(id) || {})) updateRun(await api(`api/runs/${id}/cancel`, { method: "POST" }), false);
+    renderHistory();
+  }
+
   function renderRunningBatches() {
     renderStopAll();
     const groups = [...historyGroups.values()].filter(group => group.source !== 'automatic' && group.runs.some(active)), list = $('running-batch-list');
     $('running-batches').hidden = !groups.length;
     for (const [id, entry] of runningItems) if (!groups.some(group => group.id === id)) {
-      if (entry.root.contains(document.activeElement)) $(`${activeView}-tab`).focus({ preventScroll: true });
-      entry.root.remove(); runningItems.delete(id);
+      if (entry.wrap.contains(document.activeElement)) $(`${activeView}-tab`).focus({ preventScroll: true });
+      entry.wrap.remove(); runningItems.delete(id);
     }
     for (const [index, group] of groups.entries()) {
       const target = group.runs[0].kind === 'pelican' || !group.runs[0].kind ? 'current' : group.runs[0].kind;
       let entry = runningItems.get(group.id);
       if (!entry) {
+        const wrap = node('span', 'running-batch-item');
         const root = button('', () => { showBatch(group.id, target); setView(target); }, 'running-batch'), dot = node('span', 'running-batch-dot'), name = node('span', 'running-batch-name'), label = node('span', 'running-batch-kind'), progress = node('span', 'running-batch-progress');
         dot.setAttribute('aria-hidden', 'true');
-        root.append(dot, name, label, progress); entry = { root, name, label, progress }; runningItems.set(group.id, entry);
+        root.append(dot, name, label, progress);
+        const cancel = button('×', async () => {
+          if (cancel.disabled) return; cancel.disabled = true;
+          try { await cancelBatchGroup(group.id); notice(''); }
+          catch (err) { notice(err.message); }
+          finally { if (cancel.isConnected) cancel.disabled = false; }
+        }, 'running-batch-cancel');
+        wrap.append(root, cancel);
+        entry = { wrap, root, cancel, name, label, progress }; runningItems.set(group.id, entry);
       }
       const names = [...new Set(group.runs.map(run => modelLabel({ id: run.model, name: run.modelName, provider: run.provider, providerName: run.providerName }, false)))].join('、');
       const done = group.runs.filter(run => !active(run)).length, state = group.runs.some(run => run.status === 'running') ? 'running' : 'queued';
@@ -842,7 +962,9 @@ import { createChangelog } from './changelog.mjs';
       entry.root.title = `${batchWhen(group.createdAt)} · ${states[state]}\n${group.runs.map(run => `${run.modelName || run.model}：${states[run.status]}`).join('\n')}\n进度计入已结束的任务，包括失败或取消。`;
       entry.root.setAttribute('aria-label', `查看${kindLabel(group.runs[0].kind)}测试：${names}，${batchWhen(group.createdAt)}，${states[state]}，${done}/${group.runs.length} 已结束`);
       entry.root.setAttribute('aria-pressed', String(activeView === target && views[target].batchId === group.id));
-      if (list.children[index] !== entry.root) list.insertBefore(entry.root, list.children[index] || null);
+      entry.cancel.setAttribute('aria-label', `取消${kindLabel(group.runs[0].kind)}批次：${names}`);
+      entry.cancel.title = `取消该批次（${names}）`;
+      if (list.children[index] !== entry.wrap) list.insertBefore(entry.wrap, list.children[index] || null);
     }
   }
 
@@ -878,6 +1000,7 @@ import { createChangelog } from './changelog.mjs';
     pendingRenders.delete(id);
     for (const [name, view] of Object.entries(views)) if (view.ids.includes(id) || view.recentIds?.includes(id)) {
       renderCard(id, name); view.retest?.updateRun(runs.get(id));
+      if (view.ids.includes(id) && view.compare && !view.compare.root.hidden) refreshBatchCompare(name);
       for (const entry of view.recentItems?.values() || []) entry.retest.updateRun(runs.get(id));
     }
     if (resultDetail?.id === id) renderResultDetail(); else refreshResultInsights();
@@ -1778,6 +1901,21 @@ import { createChangelog } from './changelog.mjs';
     if (!selected.size) return;
     selected.clear(); selectedAccounts.clear(); accountTargets.clear(); error(""); renderSelected(); renderModels(); $("model-search").focus();
   });
+  $("select-visible-models")?.addEventListener("click", () => {
+    const matches = currentVisibleModels();
+    if (!matches.length) return;
+    const allSelected = matches.every(m => selected.has(m.id));
+    const currentKind = settingsKind(executionView);
+    const hasMemory = settingsUI.snapshot().capabilities.memory;
+    for (const model of matches) {
+      if (allSelected) {
+        selected.delete(model.id); selectedAccounts.delete(model.id); accountTargets.remove(model.id);
+      } else if (!selected.has(model.id)) {
+        selected.set(model.id, hasMemory ? rememberedEfforts[currentKind]?.[model.id] || "" : "");
+      }
+    }
+    error(""); renderSelected(); renderModels();
+  });
   $("history-filter").addEventListener("change", renderHistory);
   $("history-source").addEventListener("change", renderHistory);
   $('history-search').addEventListener('input', renderHistory);
@@ -2036,7 +2174,7 @@ import { createChangelog } from './changelog.mjs';
     if (!selected.size) { error("请选择至少一个模型"); return; }
     if (executionView === "current" && !$("prompt").value.trim()) { togglePrompt(true); error("请填写测试提示词"); $("prompt").setAttribute("aria-invalid", "true"); return; }
     $("prompt").removeAttribute("aria-invalid");
-    for (const [id, label] of [["max-tokens", "输出上限"], ["generation-timeout", "生成超时"], ["concurrency", "每批并行数"]]) {
+    for (const [id, label] of [["max-tokens", "输出上限"], ["generation-timeout", "生成超时"], ["concurrency", "单站点并行数"]]) {
       if (!validateNumber(id, label)) return;
     }
     const mode = executionView; let parameters;
@@ -2048,9 +2186,14 @@ import { createChangelog } from './changelog.mjs';
     try {
       const { effortByModel, ...captured } = parameters, experiment = experimentControls.capture();
       const candySuite = mode === "candy" ? selectedCandySuite() : null;
-      const targets = accountTargets.targets(selected, mode === 'fingerprint' && $('fp-pin').checked ? selectedAccounts : null);
+      const providerIdentityFor = modelId => {
+        const provider = models.get(modelId)?.provider || (typeof modelId === "string" ? modelId.split("/")[0] : "");
+        return provider && Object.hasOwn(providerClientIdentities, provider) ? { clientIdentity: providerClientIdentities[provider] } : {};
+      };
+      const targets = accountTargets.targets(selected, mode === 'fingerprint' && $('fp-pin').checked ? selectedAccounts : null)
+        .map(target => ({ ...target, ...providerIdentityFor(target.modelId) }));
       const body = await api("api/runs", { method: "POST", body: JSON.stringify({
-        ...captured, ...experiment, ...(candySuite ? { suite: candySuite } : {}), ...(mode !== "current" ? { kind: mode } : {}), ...(accountTargets.supported ? { targets } : { models: [...selected].map(([id, effort]) => ({ id, effort,
+        ...captured, ...experiment, ...(candySuite ? { suite: candySuite } : {}), ...(mode !== "current" ? { kind: mode } : {}), ...(accountTargets.supported ? { targets } : { models: [...selected].map(([id, effort]) => ({ id, effort, ...providerIdentityFor(id),
           ...(mode === "fingerprint" && $("fp-pin").checked && selectedAccounts.get(id) ? { account: selectedAccounts.get(id) } : {}) })) }),
       }) });
       for (const run of body.runs) updateRun(run, false); renderHistory();
@@ -2091,10 +2234,9 @@ import { createChangelog } from './changelog.mjs';
   });
   for (const view of Object.values(views).filter(view => view !== views.favorites)) $(view.cancel).addEventListener("click", async () => {
     const control = $(view.cancel); if (control.disabled) return; control.disabled = true;
-    try {
-      if (batchCancel && view.batchId && !view.batchId.startsWith("daily:")) { const body = await api(`api/batches/${view.batchId}/cancel`, { method: "POST" }); for (const run of body.runs) updateRun(run); }
-      else for (const id of [...view.ids]) if (active(runs.get(id) || {})) updateRun(await api(`api/runs/${id}/cancel`, { method: "POST" }));
-    } catch (err) { notice(err.message); } finally { control.disabled = false; }
+    try { await cancelBatchGroup(view.batchId, [...view.ids]); notice(""); }
+    catch (err) { notice(err.message); }
+    finally { control.disabled = false; }
   });
   addEventListener("message", (event) => {
     const data = event.data;

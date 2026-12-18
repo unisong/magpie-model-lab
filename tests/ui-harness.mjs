@@ -4,6 +4,7 @@ import { webcrypto } from "node:crypto";
 import { batchKey, historyBatches, historyTime, recentTestBatches } from "../lib/history-groups.mjs";
 import { renderDailyHistory } from "../ui/history-preview.mjs";
 import { createBatchRetest } from "../ui/batch-retest.mjs";
+import { createBatchCompare } from "../ui/batch-compare.mjs";
 import { openRetestDrawer } from "../ui/retest.mjs";
 import { failureInfo, requestDiagnosticReport } from "../lib/diagnostics.mjs";
 import { API_LABELS, resolveApi, apiSelectionText } from '../lib/api-protocol.mjs';
@@ -52,7 +53,7 @@ class Element {
   get scrollWidth() { return this.clientWidth + (this.className.includes("animation-lane") ? this.children.length * 210 : 0); }
   append(...nodes) { for (const node of nodes) { node.remove(); node.parent = this; this.children.push(node); } }
   insertBefore(node, before) { node.remove(); const index = this.children.indexOf(before); node.parent = this; if (index < 0) this.children.push(node); else this.children.splice(index, 0, node); }
-  prepend(node) { this.insertBefore(node, this.children[0]); }
+  prepend(...nodes) { for (const node of [...nodes].reverse()) this.insertBefore(node, this.children[0]); }
   scrollBy(options) { this.scrollLeft += options.left || 0; }
   after(node) { this.parent?.append(node); }
   replaceChildren(...nodes) { for (const child of this.children) child.parent = null; this.children = []; this.replacements++; this.textContent = ""; this.append(...nodes); }
@@ -172,7 +173,7 @@ export async function uiHarness({ bootstrap, detail, create, cleanup, open, open
   const matchMedia = query => query === "(prefers-color-scheme: dark)"
     ? { get matches() { return currentSystemDark; }, addEventListener(type, listener) { if (type === "change") colorSchemeListeners.add(listener); }, removeEventListener(type, listener) { if (type === "change") colorSchemeListeners.delete(listener); } }
     : { matches: false };
-  runInNewContext(source, { Date: TestDate, performance: { now: monotonicNow }, crypto: webcrypto, URL: TestURL, Blob, document, fetch, window, parent, history, structuredClone, batchKey, historyBatches, historyTime, recentTestBatches, renderDailyHistory, createBatchRetest, openRetestDrawer, failureInfo, requestDiagnosticReport, API_LABELS, resolveApi, apiSelectionText, CLIENT_IDENTITIES, CLIENT_IDENTITY_CHOICES, clientIdentityHelp, clientIdentityLabel, normalizeClientIdentity, readClientIdentity, THEME_MODES, THEME_MODE_CHOICES, nextThemeMode, resolveEffectiveDark, themeButtonLabel, PROMPT_TEMPLATES, findPromptTemplate, matchPromptTemplate, createResultInsights, createSettingsUI, mergeProgress, createRuntimeClock, createRunProgressView, createAccountTargets, createExperimentControls, repeatedResultGroups, createPresetManager, generationTimeoutFromSeconds, createRunNotes, createLabTools, createChangelog, targetLabel, normalizeTarget, readGrade, suiteCatalog, suiteQuestionDetails, historyMatches, AbortController,
+  runInNewContext(source, { Date: TestDate, performance: { now: monotonicNow }, crypto: webcrypto, URL: TestURL, Blob, document, fetch, window, parent, history, structuredClone, batchKey, historyBatches, historyTime, recentTestBatches, renderDailyHistory, createBatchRetest, createBatchCompare, openRetestDrawer, failureInfo, requestDiagnosticReport, API_LABELS, resolveApi, apiSelectionText, CLIENT_IDENTITIES, CLIENT_IDENTITY_CHOICES, clientIdentityHelp, clientIdentityLabel, normalizeClientIdentity, readClientIdentity, THEME_MODES, THEME_MODE_CHOICES, nextThemeMode, resolveEffectiveDark, themeButtonLabel, PROMPT_TEMPLATES, findPromptTemplate, matchPromptTemplate, createResultInsights, createSettingsUI, mergeProgress, createRuntimeClock, createRunProgressView, createAccountTargets, createExperimentControls, repeatedResultGroups, createPresetManager, generationTimeoutFromSeconds, createRunNotes, createLabTools, createChangelog, targetLabel, normalizeTarget, readGrade, suiteCatalog, suiteQuestionDetails, historyMatches, AbortController,
     ...(trackCollections ? { Map: TestMap, Set: TestSet } : {}),
     navigator: { clipboard: { writeText: writeClipboard || (async value => copied.push(value)) } }, location, matchMedia, CSS: { supports: () => true },
     URLSearchParams, Response, TextDecoder, ResizeObserver, ...(intersection ? { IntersectionObserver } : {}), innerWidth: viewport.width, innerHeight: viewport.height, setInterval(callback, delay) { intervals.set(callback, delay); }, setTimeout(callback) { timers.set(++nextTimer, callback); return nextTimer; }, clearTimeout(id) { timers.delete(id); },

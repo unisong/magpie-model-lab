@@ -461,7 +461,7 @@ test("switching provider keeps model picks and efforts for a comparison request"
   const remove = ui.descendants(ui.elements.get("selected-models"), "button").find((button) => button.attributes["aria-label"] === "移除 fixture/one");
   assert.ok(remove, "A pick from another provider must be removable without changing provider again");
   await remove.fire("click");
-  assert.equal(ui.descendants(ui.elements.get("selected-models"), "select").length, 1);
+  assert.equal(ui.descendants(ui.elements.get("selected-models"), "select").filter(el => el.className !== "selected-identity-select").length, 1);
 });
 
 test("model selection has no four-model ceiling and sends freely chosen generation parameters", async () => {
@@ -472,7 +472,7 @@ test("model selection has no four-model ceiling and sends freely chosen generati
   } });
   await chooseProvider(ui);
   for (const input of ui.descendants(ui.elements.get("model-list"), "input")) { input.checked = true; await input.fire("change"); }
-  assert.equal(ui.descendants(ui.elements.get("selected-models"), "select").length, 9);
+  assert.equal(ui.descendants(ui.elements.get("selected-models"), "select").filter(el => el.className !== "selected-identity-select").length, 9);
   const concurrency = ui.elements.get("concurrency"); assert.ok(concurrency, "The batch needs a concurrency setting");
   concurrency.value = "12"; ui.elements.get("max-tokens").value = "131072";
   await ui.elements.get("generate").fire("click");

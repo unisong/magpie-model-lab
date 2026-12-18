@@ -54,7 +54,7 @@ test("persisted plans are validated before they can become executable", async t 
     state => { state.plans[0].favoriteIds = []; },
     state => { delete state.plans[0].times; },
     state => { delete state.plans[0].days; },
-    state => { state.plans[0].kinds = ["fingerprint"]; },
+    state => { state.plans[0].kinds = ["unknown"]; },
     state => { state.plans.push(structuredClone(state.plans[0])); },
     state => { state.favorites[0].concurrency.candy = "3"; },
     state => { state.favorites[0].maxTokens = -1; },

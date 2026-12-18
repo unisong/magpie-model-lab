@@ -38,7 +38,7 @@
   </svg>
   <main class="app">
     <header class="app-header">
-      <div class="brand"><span class="brand-mark"><img src="icon.png" width="32" height="32" alt=""></span><h1>模型实验室</h1><span id="connection" class="connection" role="status" aria-label="正在连接" title="正在连接"></span><button id="release-notes" class="header-changelog" type="button" aria-haspopup="dialog" aria-label="查看 1.2.2 更新日志" title="更新日志"><span id="header-version">v1.2.2</span><span>更新日志</span></button></div>
+      <div class="brand"><span class="brand-mark"><img src="icon.png" width="32" height="32" alt=""></span><h1>模型实验室</h1><span id="connection" class="connection" role="status" aria-label="正在连接" title="正在连接"></span><button id="release-notes" class="header-changelog" type="button" aria-haspopup="dialog" aria-label="查看 1.3.0 更新日志" title="更新日志"><span id="header-version">v1.3.0</span><span>更新日志</span></button></div>
       <div class="header-actions app-actions">
         <button id="stop-all" class="danger header-stop" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg><span id="stop-all-label">停止检测</span></button>
         <div class="header-run-slot"><button id="generate" class="primary" type="button"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span id="generate-label">开始生成</span></button></div>
@@ -62,7 +62,7 @@
           <div class="provider-row"><label for="provider" class="sr-only">供应商</label><select id="provider"><option value="">全部供应商</option></select></div>
           <div class="search-field"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><label for="model-search" class="sr-only">搜索模型</label><input id="model-search" type="search" placeholder="搜索模型" autocomplete="off"></div>
           <div id="model-list" class="model-list" aria-label="可用模型"></div>
-          <div class="model-list-footer"><span id="model-visible-count" class="help"></span></div>
+          <div class="model-list-footer"><span id="model-visible-count" class="help"></span><button id="select-visible-models" class="quiet model-select-all" type="button" hidden>全选当前</button></div>
           <div id="selected-models" class="selected-models"></div>
           <button id="favorite-selected" class="favorite-selected quiet" type="button" disabled><svg class="icon" aria-hidden="true"><use href="#i-star"/></svg>加入自动测试</button>
           </section>
@@ -91,8 +91,8 @@
             <p id="max-tokens-help" class="help" title="插件不发送输出上限，实际仍受模型、供应商和网关限制">0 = 不设输出上限</p></div>
             <div class="settings-field"><div class="token-row"><label for="generation-timeout">生成超时</label><div><input id="generation-timeout" type="number" min="0" max="2147483.647" step="0.001" value="600" aria-describedby="generation-timeout-help"><span>秒</span></div></div>
             <p id="generation-timeout-help" class="help">0 = 不设超时；默认 600 秒</p></div>
-            <div class="settings-field"><div class="token-row"><label for="concurrency">每批并行数</label><div><input id="concurrency" type="number" min="0" step="1" value="2" aria-describedby="concurrency-help"><span>个</span></div></div>
-            <p id="concurrency-help" class="help">0 = 不设并行上限</p></div></div>
+            <div class="settings-field"><div class="token-row"><label for="concurrency">单站点并行数</label><div><input id="concurrency" type="number" min="0" step="1" value="2" aria-describedby="concurrency-help"><span>个</span></div></div>
+            <p id="concurrency-help" class="help">0 = 不设上限；不同供应商同时开始，此项限制单个供应商的并行请求数</p></div></div>
             <div id="generation-api-row" class="option-row"><label for="generation-api">请求接口</label><select id="generation-api"><option value="auto">自动匹配模型</option><option value="responses">Responses</option><option value="chat_completions">Chat Completions</option><option value="messages">Messages</option></select></div>
             <p id="generation-api-help" class="help">默认按模型目录标记选择接口；遇到供应商兼容问题时可手动切换。</p>
             <label id="transient-retry-row" class="check-row" hidden><input id="transient-retry" type="checkbox" aria-describedby="transient-retry-help"><span>429 / 瞬时网络异常自动重试 1 次</span></label>
@@ -118,7 +118,7 @@
               <button id="manage-presets" type="button" aria-haspopup="dialog" hidden>添加 / 编辑方案</button>
             </div>
             <details id="plugin-location" class="settings-details" hidden><summary>插件加载路径</summary><p id="plugin-dir" class="path"></p></details>
-            <p class="advanced-meta">Model Lab <span id="version">1.2.2</span></p></div>
+            <p class="advanced-meta">Model Lab <span id="version">1.3.0</span></p></div>
           </details>
           <p id="experiment-estimate" class="help phase-estimate" role="status" hidden></p>
           </section>
@@ -130,19 +130,19 @@
         <section id="current-panel" class="view-panel" role="tabpanel" aria-labelledby="current-tab">
           <div id="preview-scroll" class="preview-scroll" role="region" aria-label="动画结果与最近批次" tabindex="0">
             <div class="results-heading"><div class="section-heading"><h2 id="results-title">本批次</h2><span id="batch-note" class="help"></span></div><div id="current-batch-actions" class="batch-actions"><button id="cancel-all" class="danger batch-cancel" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg>取消本批次</button></div></div>
-            <div id="current-batch-source" class="batch-source-host" hidden></div><div id="results" class="results-grid"></div>
+            <div id="current-batch-source" class="batch-source-host" hidden></div><div id="current-batch-compare" class="batch-compare-host" hidden></div><div id="results" class="results-grid"></div>
             <div id="empty-state" class="empty-state"><span class="empty-mark"><svg class="empty-icon icon" aria-hidden="true"><use href="#i-pelican"/></svg></span><p>选择模型，开始测试</p></div>
             <div id="current-recent" class="recent-batches" hidden></div>
             <div id="current-history-footer" class="recent-history-footer" hidden><p id="current-history-hint" class="help">查看更多鹈鹕动画的手动测试批次。</p><button id="current-history-link" class="quiet" type="button" aria-describedby="current-history-hint">前往历史记录</button></div>
           </div>
         </section>
         <section id="fingerprint-panel" class="view-panel" role="tabpanel" aria-labelledby="fingerprint-tab" hidden>
-          <div id="fingerprint-scroll" class="preview-scroll" role="region" aria-label="指纹结果与最近批次" tabindex="0"><div class="results-heading"><div class="section-heading"><h2>本批次</h2><span id="fingerprint-note" class="help"></span></div><div id="fingerprint-batch-actions" class="batch-actions"><button id="fingerprint-cancel" class="danger batch-cancel" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg>取消本批次</button></div></div><div id="fingerprint-batch-source" class="batch-source-host" hidden></div><div id="fingerprint-results" class="results-grid"></div><div id="fingerprint-empty" class="empty-state"><span class="empty-mark"><svg class="empty-icon icon" aria-hidden="true"><use href="#i-fingerprint"/></svg></span><p>选择模型，检测指纹</p></div><div id="fingerprint-recent" class="recent-batches" hidden></div>
+          <div id="fingerprint-scroll" class="preview-scroll" role="region" aria-label="指纹结果与最近批次" tabindex="0"><div class="results-heading"><div class="section-heading"><h2>本批次</h2><span id="fingerprint-note" class="help"></span></div><div id="fingerprint-batch-actions" class="batch-actions"><button id="fingerprint-cancel" class="danger batch-cancel" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg>取消本批次</button></div></div><div id="fingerprint-batch-source" class="batch-source-host" hidden></div><div id="fingerprint-batch-compare" class="batch-compare-host" hidden></div><div id="fingerprint-results" class="results-grid"></div><div id="fingerprint-empty" class="empty-state"><span class="empty-mark"><svg class="empty-icon icon" aria-hidden="true"><use href="#i-fingerprint"/></svg></span><p>选择模型，检测指纹</p></div><div id="fingerprint-recent" class="recent-batches" hidden></div>
             <div id="fingerprint-history-footer" class="recent-history-footer" hidden><p id="fingerprint-history-hint" class="help">查看更多模型指纹的手动测试批次。</p><button id="fingerprint-history-link" class="quiet" type="button" aria-describedby="fingerprint-history-hint">前往历史记录</button></div>
           </div>
         </section>
         <section id="candy-panel" class="view-panel" role="tabpanel" aria-labelledby="candy-tab" hidden>
-          <div id="candy-scroll" class="preview-scroll" role="region" aria-label="糖果结果与最近批次" tabindex="0"><div class="results-heading"><div class="section-heading"><h2>本批次</h2><span id="candy-note" class="help"></span></div><div id="candy-batch-actions" class="batch-actions"><button id="candy-cancel" class="danger batch-cancel" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg>取消本批次</button></div></div><div id="candy-batch-source" class="batch-source-host" hidden></div><div id="candy-results" class="results-grid"></div><div id="candy-empty" class="empty-state"><span class="empty-mark"><svg class="empty-icon icon" aria-hidden="true"><use href="#i-candy"/></svg></span><p>选择模型，测试糖果题</p></div><div id="candy-recent" class="recent-batches" hidden></div>
+          <div id="candy-scroll" class="preview-scroll" role="region" aria-label="糖果结果与最近批次" tabindex="0"><div class="results-heading"><div class="section-heading"><h2>本批次</h2><span id="candy-note" class="help"></span></div><div id="candy-batch-actions" class="batch-actions"><button id="candy-cancel" class="danger batch-cancel" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg>取消本批次</button></div></div><div id="candy-batch-source" class="batch-source-host" hidden></div><div id="candy-batch-compare" class="batch-compare-host" hidden></div><div id="candy-results" class="results-grid"></div><div id="candy-empty" class="empty-state"><span class="empty-mark"><svg class="empty-icon icon" aria-hidden="true"><use href="#i-candy"/></svg></span><p>选择模型，测试糖果题</p></div><div id="candy-recent" class="recent-batches" hidden></div>
             <div id="candy-history-footer" class="recent-history-footer" hidden><p id="candy-history-hint" class="help">查看更多糖果测试的手动测试批次。</p><button id="candy-history-link" class="quiet" type="button" aria-describedby="candy-history-hint">前往历史记录</button></div>
           </div>
         </section>
@@ -182,7 +182,7 @@
           <section id="history-detail" class="history-detail" aria-label="所选历史批次" hidden>
             <div class="results-heading"><div class="section-heading"><h2 id="history-preview-title">批次预览</h2><span id="history-batch-note" class="help"></span></div><div id="history-batch-actions" class="batch-actions"><button id="history-cancel" class="danger batch-cancel" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg>取消此批次</button></div></div>
             <div id="history-preview-scroll" class="preview-scroll" role="region" aria-label="历史测试结果" tabindex="0">
-              <div id="history-batch-source" class="batch-source-host" hidden></div><div id="history-results" class="results-grid"></div>
+              <div id="history-batch-source" class="batch-source-host" hidden></div><div id="history-batch-compare" class="batch-compare-host" hidden></div><div id="history-results" class="results-grid"></div>
               <p id="history-empty" class="help" hidden>选择一批历史记录查看结果</p>
             </div>
           </section>

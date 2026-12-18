@@ -42,7 +42,7 @@ export function createLabTools({ document, $, api, settingsUI, openDrawer, close
     const ruleFor = (value, group, key) => Object.hasOwn(value[group] || {}, key) ? value[group][key] : undefined;
     let base = structuredClone(snapshot()), busy = false, editor = null, openingRevision = 0;
     const body = section(content, '默认请求限制');
-    body.append(node('p', '同时作用于本插件的手动批次和自动计划。每批并行数仍在测试设置中调整。', 'help'));
+    body.append(node('p', '同时作用于本插件的手动批次和自动计划。不同供应商/站点默认同时开始，单站点并行数仍在测试设置中调整。', 'help'));
     const grid = columns(body);
     const first = field(grid, '供应商并行上限', base.providerConcurrency, 'number');
     const second = field(grid, '固定账号并行上限', base.accountConcurrency, 'number');
@@ -306,7 +306,7 @@ export function createLabTools({ document, $, api, settingsUI, openDrawer, close
   function openConfigImport() {
     const panel = opening('导入配置', $('local-settings')), body = panel.content, file = field(body, '选择配置 JSON · 最大 2 MiB', '', 'file'); file.accept = '.json,application/json';
     const choicesHost = node('div', undefined, 'phase-import-choices'), previewHost = node('div', undefined, 'phase-import-preview'), feedback = status(body); body.append(choicesHost, previewHost);
-    const settingLabels = { manual: '手动参数', presets: '常用参数方案', retention: '历史保留', progressNotice: '运行提醒', queue: '请求控制', theme: '外观主题', transientRetry: '瞬时异常重试' };
+    const settingLabels = { manual: '手动参数', presets: '常用参数方案', retention: '历史保留', progressNotice: '运行提醒', queue: '请求控制', theme: '外观主题', transientRetry: '瞬时异常重试', clientIdentityByProvider: '站点客户端身份' };
     const planLabels = { candy: '糖果计划', pelican: '动画计划', fingerprint: '指纹计划' };
     const actionLabels = { add: '新增', keep: '保留本地', overwrite: '覆盖参数', skip: '跳过' };
     const issueLabels = { binding: '需要选择账号绑定', fingerprint_binding: '需要选择旧指纹账号绑定', duplicate_target: '目标重复，请跳过其中一个', model_unavailable: '模型当前不可用', account_unavailable: '账号当前不可用' };

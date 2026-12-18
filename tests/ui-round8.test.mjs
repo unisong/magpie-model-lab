@@ -88,8 +88,9 @@ test('normal local settings show only adjustable runtime controls while saved pa
   t.after(() => ui.closeStream()); await waitFor(() => !ui.elements.get('generate').disabled);
   await ui.elements.get('local-settings').fire('click');
   const visibleGroups = ui.descendants(ui.elements.get('drawer-content'), 'section').filter(element => element.getClientRects().length);
-  assert.equal(visibleGroups.length, 1, 'Normal runtime settings must not display a second explanation-only card');
-  const notice = ui.descendants(visibleGroups[0], 'input').find(input => input.type === 'checkbox'); assert.ok(notice);
+  assert.equal(visibleGroups.length, 2, 'Normal runtime settings show only the theme and progress-notice controls without explanation-only cards');
+  assert.ok(visibleGroups.every(group => ui.descendants(group, 'input').length + ui.descendants(group, 'select').length > 0), 'Every visible runtime settings card must contain an adjustable control');
+  const notice = visibleGroups.flatMap(group => ui.descendants(group, 'input')).find(input => input.type === 'checkbox'); assert.ok(notice);
   await ui.elements.get('drawer-close').fire('click'); await ui.elements.get('candy-tab').fire('click');
   assert.equal(ui.elements.get('generation-timeout').value, '123');
 });

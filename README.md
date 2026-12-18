@@ -156,7 +156,7 @@ bun tools/check-static.mjs
 
 This repository (`unisong/magpie-model-lab`) originated from [xiaopeng66/magpie-model-lab](https://github.com/xiaopeng66/magpie-model-lab) (MIT License) and is now independently maintained starting from **v1.2.0** (no longer synced with the original upstream), while preserving full data-directory compatibility (`magpie-pelican-bench`).
 
-Additional enhancements maintained in this fork:
+Additional enhancements maintained in this repository:
 
 - **Multi-client identity (`Default / Codex / Claude Code`)**: reuses Magpie's live `client-shapes.json` headers for Codex and Claude Code across animations, model fingerprints, candy tests, presets, schedules, and original-condition retests for client-restricted providers.
 - **Scheduled model fingerprint monitoring**: adds a dedicated Fingerprint Patrol view in Automatic Tests with per-model scheduled fingerprint plans (API, service tier, strict mode, client identity), candidate consistency / drift indicators, and config migration support.
@@ -173,7 +173,7 @@ Model Lab is a Magpie plugin for comparing models across your configured provide
 - **Control requests:** concurrency and interval rules shared across manual and scheduled tests, plus daily token and cache usage.
 - **Share animations:** export a 4-second, 960×600, 25 fps GIF using Windows Edge, then copy the file or save it permanently.
 
-Requirements: Magpie **0.1.2905+**. Install from this maintained fork with auto-updates enabled:
+Requirements: Magpie **0.1.2905+**. Install from this maintained repository with auto-updates enabled:
 
 ```sh
 magpie plugin add github:unisong/magpie-model-lab
