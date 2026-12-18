@@ -45,7 +45,7 @@ import { createChangelog } from './changelog.mjs';
   const sampleStates = { queued: "排队中", waiting: "等待响应", streaming: "采样中", complete: "已完成", truncated: "已截取", failed: "失败", cancelled: "已取消" };
   const active = (run) => ["queued", "running"].includes(run.status);
   let defaults = "", activeView = "current", batchCleanup = false, openDataDir = false, cleaning = false, streaming = false, reconnecting = false, renderFrame = null;
-  let executionView = "current", creating = false, addingFavorites = false, fingerprintAvailable = false, batchCancel = false, batchExport = false, retestAvailable = false, bankUpdating = false, cachedAccounts = [], accountsLoaded = false, accountsLoading = false;
+  let executionView = "current", creating = false, addingFavorites = false, fingerprintAvailable = false, batchCancel = false, cancelAllAvailable = false, stoppingAll = false, batchExport = false, retestAvailable = false, bankUpdating = false, cachedAccounts = [], accountsLoaded = false, accountsLoading = false;
   const concurrencyDrafts = { current: "2", fingerprint: "3", candy: "3" };
   const rememberedEfforts = { pelican: {}, candy: {}, fingerprint: {} };
   const annotationByRun = new Map(), annotationRevisions = new Map();
@@ -797,7 +797,30 @@ import { createChangelog } from './changelog.mjs';
       } });
   }
 
+  function renderStopAll() {
+    const control = $("stop-all");
+    if (!control) return;
+    const activeRuns = [...runs.values()].filter(active);
+    const visible = activeRuns.length > 0;
+    if (!visible && document.activeElement === control) {
+      ($("generate").hidden ? $(`${activeView}-tab`) : $("generate"))?.focus({ preventScroll: true });
+    }
+    control.hidden = !visible;
+    if (!visible) return;
+    const batches = new Set(activeRuns.map(batchKey));
+    const hasAutomatic = activeRuns.some(run => run.source === "automatic");
+    const label = stoppingAll ? "正在停止…" : batches.size > 1 || hasAutomatic ? `停止全部 (${activeRuns.length})` : `停止检测 (${activeRuns.length})`;
+    const labelNode = $("stop-all-label");
+    if (labelNode) text(labelNode, label); else text(control, label);
+    control.disabled = stoppingAll;
+    control.setAttribute("aria-busy", String(stoppingAll));
+    const detail = `立即停止全部 ${activeRuns.length} 个正在运行或排队的检测${batches.size > 1 ? `（共 ${batches.size} 个批次）` : ""}${hasAutomatic ? "，含正在运行的自动测试（不影响后续定时计划）" : ""}`;
+    control.title = detail;
+    control.setAttribute("aria-label", detail);
+  }
+
   function renderRunningBatches() {
+    renderStopAll();
     const groups = [...historyGroups.values()].filter(group => group.source !== 'automatic' && group.runs.some(active)), list = $('running-batch-list');
     $('running-batches').hidden = !groups.length;
     for (const [id, entry] of runningItems) if (!groups.some(group => group.id === id)) {
@@ -2036,6 +2059,36 @@ import { createChangelog } from './changelog.mjs';
     } catch (err) { error(err.message); }
     finally { creating = false; updateSettings(); }
   });
+  $("stop-all")?.addEventListener("click", async () => {
+    const control = $("stop-all");
+    if (!control || stoppingAll || control.disabled) return;
+    const activeRuns = [...runs.values()].filter(active);
+    if (!activeRuns.length) { renderStopAll(); return; }
+    stoppingAll = true; renderStopAll();
+    try {
+      if (cancelAllAvailable) {
+        const body = await api("api/runs/cancel-all", { method: "POST" });
+        for (const run of body.runs || []) updateRun(run, false);
+        renderHistory();
+      } else {
+        const batchIds = new Set(activeRuns.filter(run => run.source !== "automatic").map(batchKey));
+        if (batchCancel) {
+          for (const id of batchIds) {
+            if (!id.startsWith("daily:")) {
+              const body = await api(`api/batches/${id}/cancel`, { method: "POST" });
+              for (const run of body.runs || []) updateRun(run, false);
+            }
+          }
+        }
+        for (const run of activeRuns) {
+          if (active(runs.get(run.id) || {})) updateRun(await api(`api/runs/${run.id}/cancel`, { method: "POST" }), false);
+        }
+        renderHistory();
+      }
+      notice("");
+    } catch (err) { notice(err.message); }
+    finally { stoppingAll = false; renderStopAll(); }
+  });
   for (const view of Object.values(views).filter(view => view !== views.favorites)) $(view.cancel).addEventListener("click", async () => {
     const control = $(view.cancel); if (control.disabled) return; control.disabled = true;
     try {
@@ -2105,7 +2158,7 @@ import { createChangelog } from './changelog.mjs';
     candyDefaultPrompt = boot.candyPrompt || ""; candyDefaultVersion = boot.candyVersion || "v1";
     updateCandyQuestionPreview();
     experimentControls.load(boot);
-    fingerprintAvailable = boot.fingerprintAvailable === true; batchCancel = boot.batchCancel === true; batchExport = boot.batchExport === true; retestAvailable = boot.retestAvailable === true;
+    fingerprintAvailable = boot.fingerprintAvailable === true; batchCancel = boot.batchCancel === true; cancelAllAvailable = boot.cancelAllAvailable === true; batchExport = boot.batchExport === true; retestAvailable = boot.retestAvailable === true;
     renderBank(boot.bankStatus); nextBankStatus = Date.now() + 30000; updateSettings();
     openDataDir = boot.openDataDir === true; $("open-data-dir").disabled = !openDataDir;
     $("open-data-dir").title = openDataDir ? `打开保存文件夹：${boot.dataDir}` : "重新开启插件后可打开保存文件夹";

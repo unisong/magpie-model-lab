@@ -1,4 +1,6 @@
 .batch-actions { display: flex; flex: none; align-items: center; gap: 6px; }
+.batch-cancel { min-height: 26px; padding: 3px 9px; border-radius: 7px; font-weight: 550; }
+.batch-cancel .icon { width: 13px; height: 13px; }
 .batch-retest { flex: none; padding: 4px 6px; min-height: 28px; font-size: 11px; color: var(--accent); white-space: nowrap; }
 .recent-batch-heading { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; min-height: 28px; }
 .recent-batch-heading .help { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -91,11 +93,12 @@
 .phase-progress-notice { color: var(--warning); font-size: 11px; line-height: 1.6; }
 /* RYP: new controls share the original theme; each task has its own bounded panel. */
 :root { scrollbar-gutter: stable; }
-.app-header > .app-actions { display: grid; grid-template-columns: 112px 100px 36px; align-items: center; gap: 12px; flex: none; }
-.header-run-slot { min-width: 0; min-height: 36px; }
+.app-header > .app-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex: none; }
+.header-run-slot { width: 112px; min-width: 112px; min-height: 36px; flex: none; }
 .app-actions #generate { width: 100%; min-height: 36px; }
+.app-actions .header-stop { min-height: 36px; padding: 6px 12px; border-radius: 9px; font-size: var(--text-body); font-weight: 600; font-variant-numeric: tabular-nums; flex: none; }
 .app-actions #theme { width: 36px; height: 36px; min-height: 36px; }
-.app-actions .header-settings { width: 100%; min-height: 36px; padding: 6px 10px; }
+.app-actions .header-settings { width: 100px; min-height: 36px; padding: 6px 10px; flex: none; }
 .header-changelog { flex: none; min-height: 32px; gap: 6px; padding: 5px 8px; font-size: var(--text-body); white-space: nowrap; }
 .header-changelog > #header-version { color: var(--muted); font-variant-numeric: tabular-nums; }
 .changelog-content { scroll-padding-block: 12px; }
@@ -275,7 +278,7 @@ details.phase-settings-group > :not(summary) { margin: 12px; }
 @media (max-width: 560px) {
   .app-header { flex-wrap: wrap; }
   .app-header > .brand { flex-basis: 100%; }
-  .app-header > .app-actions { margin-left: auto; gap: 8px; }
+  .app-header > .app-actions { margin-left: auto; gap: 8px; flex-wrap: wrap; }
 }
 @media (max-width: 480px) {
   .view-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); width: 100%; }
@@ -304,8 +307,9 @@ details.phase-settings-group > :not(summary) { margin: 12px; }
 }
 @media (pointer: coarse) {
   .account-target-button, .header-settings, .history-action, .phase-tool-tabs > button, .phase-tool-content button, .phase-field > :is(input, select), #history-search { min-height: 44px; }
-  .app-header > .app-actions { grid-template-columns: 112px 100px 44px; }
-  .app-actions :is(#generate, .header-settings), .header-run-slot { min-height: 44px; }
+  .app-header > .app-actions { gap: 8px; }
+  .app-actions :is(#generate, .header-stop, .header-settings), .header-run-slot { min-height: 44px; }
+  .batch-cancel { min-height: 36px; }
   .app-actions #theme { width: 44px; height: 44px; min-height: 44px; }
   .history-filter-group > :is(select, button) { height: 44px; }
 }

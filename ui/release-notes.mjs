@@ -1,6 +1,17 @@
 export const releaseNotes = [
   {
-    version: '1.2.1', date: '2026-12-16',
+    version: '1.2.2', date: '2026-12-18',
+    url: 'https://github.com/unisong/magpie-model-lab/releases/tag/v1.2.2',
+    summary: '新增顶部常驻「一键停止检测 / 停止全部」按钮与后端原子级全量取消接口，并强化单批取消按钮的视觉辨识度。',
+    sections: [{ heading: '更新', items: [
+      '顶部常驻一键停止：在固定顶栏「开始检测」左侧新增红色「停止检测 (N) / 停止全部 (N)」按钮，仅在存在运行中或排队任务时显示；无论向下滚动结果列表还是切换标签页均可一键中止全部在途、排队及退避重试中的检测，不影响已完成记录与后续定时计划。',
+      '原子级全量取消接口：新增 Runner.cancelAll() 与受口令保护的 POST /api/runs/cancel-all 接口，并在 /api/bootstrap 声明 cancelAllAvailable（同时保留对旧后端的逐批/逐条降级取消）。',
+    ] }, { heading: '优化', items: [
+      '单批取消按钮醒目化：将鹈鹕动画、模型指纹、糖果测试与历史批次预览中的「取消本批次 / 取消此批次」按钮升级为带停止图标的红色描边样式，避免在多站点测试时被忽略。',
+    ] }],
+  },
+  {
+    version: '1.2.1', date: '2026-12-16', publishedAt: '2026-12-16T13:24:37Z',
     url: 'https://github.com/unisong/magpie-model-lab/releases/tag/v1.2.1',
     summary: '新增 HTTP 429 与瞬时网络异常可选单次退避重试，同时补齐配置导入界面对外观主题、重试开关与指纹计划的识别。',
     sections: [{ heading: '更新', items: [
