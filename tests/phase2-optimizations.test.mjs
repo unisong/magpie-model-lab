@@ -128,14 +128,29 @@ test('per-provider clientIdentity overrides persist in Settings/ConfigTransfer a
   await runner.cancelBatch(created[0].batchId);
 });
 
-test('batch-compare highlights majority drift, sorts rows, and invokes onSelect', async t => {
+test('batch-compare opens in reading drawer from trigger button, highlights majority drift, sorts rows, and invokes onSelect', async t => {
   const ui = await uiHarness({ bootstrap: { models: [], runs: [], defaultPrompt: 'test' } });
   t.after(() => ui.closeStream());
   await waitFor(() => !ui.elements.get('generate').disabled);
 
-  let picked = '';
+  let picked = '', drawerOpen = false, drawerTitle = '', drawerMode = '', disposeFn = null;
+  const drawerContent = ui.elements.get('drawer-content');
+  const drawerFooter = ui.elements.get('drawer-footer');
   const compare = createBatchCompare(ui.document, {
     resultNames: run => [run.modelName, run.providerName],
+    openDrawer: (title, _origin, mode, dispose) => {
+      drawerOpen = true; drawerTitle = title; drawerMode = mode; disposeFn = dispose;
+      drawerContent.replaceChildren(); drawerFooter.replaceChildren();
+      return drawerContent;
+    },
+    closeDrawer: () => {
+      if (!drawerOpen) return;
+      drawerOpen = false;
+      const fn = disposeFn; disposeFn = null;
+      fn?.();
+      drawerContent.replaceChildren(); drawerFooter.replaceChildren();
+    },
+    footerHost: () => drawerFooter,
     onSelect: id => { picked = id; },
   });
   const base = { batchId: 'b', kind: 'fingerprint', createdAt: '2026-12-18T00:00:00Z', status: 'completed' };
@@ -145,10 +160,18 @@ test('batch-compare highlights majority drift, sorts rows, and invokes onSelect'
   const r4 = { ...base, id: 'r4', modelName: 'M', providerName: 'SiteD', status: 'error', error: 'HTTP 503', upstreamStatus: 503 };
 
   compare.update([r1]);
-  assert.equal(compare.root.hidden, true, 'hidden for single run');
+  assert.equal(compare.button.hidden, true, 'hidden for single run');
 
   compare.update([r1, r2, r3, r4]);
-  assert.equal(compare.root.hidden, false);
+  assert.equal(compare.button.hidden, false);
+  assert.equal(compare.button.textContent, '横向对比 · 1 偏离');
+  assert.equal(compare.button.dataset.tone, 'warning');
+  assert.equal(ui.descendants(compare.root, 'tr').length, 1, 'no table body rows allocated while drawer is closed');
+
+  await compare.button.fire('click');
+  assert.equal(drawerOpen, true);
+  assert.equal(drawerTitle, '横向对比');
+  assert.equal(drawerMode, 'reading');
   const title = ui.descendants(compare.root).find(el => el.className === 'batch-compare-title').textContent;
   assert.match(title, /4 份/);
   assert.match(title, /1 异常/);
@@ -167,6 +190,7 @@ test('batch-compare highlights majority drift, sorts rows, and invokes onSelect'
   const driftRow = ui.descendants(compare.root, 'tr').find(tr => tr.dataset.runId === 'r3');
   assert.equal(driftRow.dataset.tone, 'warning');
   await driftRow.fire('click');
+  assert.equal(drawerOpen, false, 'clicking a row closes the comparison drawer');
   assert.equal(picked, 'r3');
 });
 
@@ -200,7 +224,7 @@ test('UI supports select-visible toggle, per-provider identity submit, and quick
   const now = new Date().toISOString();
   const batchId = '11111111-1111-4111-8111-111111111111';
   let submitted = null, cancelledBatch = null, streamCtrl;
-  const patches = [];
+  const patches = [], savedFavorites = [];
   let rev = 1;
   const models = [
     { id: 'site-a/gpt-6.3', name: 'GPT-6.3 Astra', provider: 'site-a', providerName: 'Site A', efforts: [] },
@@ -215,6 +239,7 @@ test('UI supports select-visible toggle, per-provider identity submit, and quick
         defaultPrompt: 'test',
         batchCancel: true,
         accountsAvailable: true,
+        favoritesAvailable: true,
         settingsCapabilities: { memory: true, presets: true, retention: true, progressNotice: true, queue: true, usage: true },
         settings: { revision: rev, manual: { pelican: { maxTokens: 64000, timeoutMs: 600000, concurrency: 2, prompt: 'test', api: 'auto' }, candy: { maxTokens: 64000, timeoutMs: 600000, concurrency: 3, api: 'auto' }, fingerprint: { maxTokens: 64000, timeoutMs: 600000, concurrency: 3, api: 'auto', strict: false, serviceTier: 'default' } }, retention: { days: 7 }, progressNotice: { enabled: true }, presets: [], presetCatalog: [] },
       });
@@ -232,6 +257,11 @@ test('UI supports select-visible toggle, per-provider identity submit, and quick
       if (path === `api/batches/${batchId}/cancel` && options.method === 'POST') {
         cancelledBatch = batchId;
         return Response.json({ runs: [{ id: '22222222-2222-4222-8222-222222222222', batchId, kind: 'candy', model: 'site-a/gpt-6.3', status: 'cancelled', createdAt: now }] });
+      }
+      if (path === 'api/favorites') return Response.json({ enabled: true, concurrency: 3, favorites: [], plans: [] });
+      if (path === 'api/favorites/save' && options.method === 'POST') {
+        savedFavorites.push(JSON.parse(options.body));
+        return Response.json({ ok: true });
       }
       return Response.json({});
     },
@@ -270,4 +300,82 @@ test('UI supports select-visible toggle, per-provider identity submit, and quick
   const tB = submitted.targets.find(t => t.modelId === 'site-b/gpt-6.3');
   assert.equal(tA.clientIdentity, 'codex');
   assert.equal(tB.clientIdentity, undefined);
+  assert.equal(ui.descendants(ui.elements.get('current-panel')).some(el => el.className === 'batch-compare'), false, 'batch-compare must not sit inline inside current-panel');
+
+  // Favorite-selected honors per-provider clientIdentity override
+  await ui.elements.get('favorite-selected').fire('click');
+  await waitFor(() => savedFavorites.length === 2);
+  const favA = savedFavorites.find(item => item.modelId === 'site-a/gpt-6.3');
+  const favB = savedFavorites.find(item => item.modelId === 'site-b/gpt-6.3');
+  assert.deepEqual(favA.clientIdentities, { pelican: 'codex' });
+  assert.equal(favB.clientIdentities, undefined);
+});
+
+test('fingerprint recent history batches expose batch-compare drawer trigger and abnormal retest alongside original retest', async t => {
+  const models = [
+    { id: 'site-a/gpt-6.3', name: 'GPT-6.3', provider: 'site-a', providerName: '站点A', efforts: [] },
+    { id: 'site-b/gpt-6.3', name: 'GPT-6.3', provider: 'site-b', providerName: '站点B', efforts: [] },
+    { id: 'site-c/gpt-6.3', name: 'GPT-6.3', provider: 'site-c', providerName: '站点C', efforts: [] },
+  ];
+  const runs = [
+    { id: 'curr-1', batchId: 'b-curr', kind: 'fingerprint', model: 'site-a/gpt-6.3', modelName: 'GPT-6.3', provider: 'site-a', providerName: '站点A', status: 'completed', createdAt: '2026-12-21T07:40:00Z', elapsedMs: 9000, fingerprint: { decision: 'scored', prediction: 'gpt-6.3-astra', probability: 0.99, completed: 3, valid: 3 } },
+    { id: 'old-1', batchId: 'b-old', kind: 'fingerprint', model: 'site-a/gpt-6.3', modelName: 'GPT-6.3', provider: 'site-a', providerName: '站点A', status: 'completed', createdAt: '2026-12-21T07:28:00Z', elapsedMs: 12000, fingerprint: { decision: 'scored', prediction: 'gpt-6.3-astra', probability: 0.98, completed: 3, valid: 3 } },
+    { id: 'old-2', batchId: 'b-old', kind: 'fingerprint', model: 'site-b/gpt-6.3', modelName: 'GPT-6.3', provider: 'site-b', providerName: '站点B', status: 'completed', createdAt: '2026-12-21T07:28:01Z', elapsedMs: 11000, fingerprint: { decision: 'scored', prediction: 'gpt-6.3-astra', probability: 0.97, completed: 3, valid: 3 } },
+    { id: 'old-3', batchId: 'b-old', kind: 'fingerprint', model: 'site-c/gpt-6.3', modelName: 'GPT-6.3', provider: 'site-c', providerName: '站点C', status: 'error', error: 'HTTP 429 rate limit', createdAt: '2026-12-21T07:28:02Z', elapsedMs: 3000, fingerprint: { completed: 0, valid: 0 } },
+  ];
+  const ui = await uiHarness({
+    search: '?view=fingerprint',
+    bootstrap: { version: '1.3.1', models, runs, defaultPrompt: 'p', fingerprintAvailable: true, retestAvailable: true, historyTimeZone: 'UTC' },
+    detail: id => runs.find(r => r.id === id),
+  });
+  t.after(() => ui.closeStream());
+  const recent = ui.elements.get('fingerprint-recent');
+  const heading = await waitFor(() => ui.descendants(recent).find(el => el.className === 'recent-batch-heading'));
+  const abnormalBtn = ui.descendants(heading, 'button').find(b => b.className.includes('batch-retest-abnormal'));
+  const compareBtn = ui.descendants(heading, 'button').find(b => b.className.includes('batch-compare-trigger'));
+  const retestBtn = ui.descendants(heading, 'button').find(b => b.textContent === '原条件复测');
+  assert.ok(abnormalBtn && !abnormalBtn.hidden, 'recent batch with error must show abnormal retest button');
+  assert.equal(abnormalBtn.textContent, '复测异常 (1)');
+  assert.ok(compareBtn && !compareBtn.hidden, 'recent batch with >=2 runs must show batch-compare button');
+  assert.equal(compareBtn.textContent, '横向对比');
+  assert.equal(retestBtn.parentElement, heading);
+
+  await compareBtn.fire('click');
+  assert.equal(ui.elements.get('favorite-drawer').hidden, false);
+  assert.equal(ui.elements.get('drawer-title').textContent, '横向对比');
+  const rows = ui.descendants(ui.elements.get('drawer-content'), 'tr').filter(tr => tr.className === 'batch-compare-row');
+  assert.equal(rows.length, 3);
+  const targetRow = rows.find(tr => tr.dataset.runId === 'old-2');
+  assert.ok(targetRow);
+  await targetRow.fire('click');
+  assert.equal(ui.elements.get('favorite-drawer').hidden, true);
+  const card = ui.descendants(recent, 'article').find(el => el.dataset.runId === 'old-2');
+  assert.equal(card?.dataset.sourceFocus, 'true');
+});
+
+test('automatic fingerprint daily batch in history renders fingerprint patrol preview instead of candy hit rate', async t => {
+  const runs = [
+    { id: 'auto-fp-1', batchId: 'b-afp-1', kind: 'fingerprint', source: 'automatic', favoriteId: 'fav-1', scheduledAt: '2026-12-21T09:00:00Z', createdAt: '2026-12-21T09:00:05Z', model: 'site-a/gpt-6.3', modelName: 'GPT-6.3', provider: 'site-a', providerName: '站点A', status: 'completed', fingerprint: { decision: 'scored', prediction: 'gpt-6.3-astra', probability: 0.99, completed: 3, valid: 3 } },
+    { id: 'auto-fp-2', batchId: 'b-afp-2', kind: 'fingerprint', source: 'automatic', favoriteId: 'fav-1', scheduledAt: '2026-12-21T10:00:00Z', createdAt: '2026-12-21T10:00:05Z', model: 'site-a/gpt-6.3', modelName: 'GPT-6.3', provider: 'site-a', providerName: '站点A', status: 'completed', fingerprint: { decision: 'scored', prediction: 'gpt-6.3-astra', probability: 0.96, completed: 3, valid: 3 } },
+  ];
+  const ui = await uiHarness({
+    search: '?view=history',
+    bootstrap: { version: '1.3.1', models: [], runs, defaultPrompt: 'p', fingerprintAvailable: true, historyTimeZone: 'UTC' },
+    detail: id => runs.find(r => r.id === id),
+  });
+  t.after(() => ui.closeStream());
+  const row = await waitFor(() => ui.descendants(ui.elements.get('history-list'), 'button').find(btn => btn.className === 'history-row'));
+  await row.fire('click');
+  assert.equal(ui.elements.get('history-preview-title').textContent, '指纹每日预览');
+  const results = ui.elements.get('history-results');
+  assert.equal(results.dataset.layout, 'daily-fingerprint');
+  const texts = ui.descendants(results).map(el => el.textContent);
+  assert.ok(texts.includes('最常匹配候选'), 'daily fingerprint preview must use fingerprint metric caption');
+  assert.ok(!texts.includes('答案命中率'), 'daily fingerprint preview must not show candy hit rate caption');
+  assert.ok(texts.includes('gpt-6.3-astra'));
+  assert.ok(texts.includes('2 / 2 次候选一致'));
+  assert.ok(texts.includes('候选一致'));
+  assert.ok(texts.includes('候选变动 / 路由不符'));
+  const historyCompareBtn = ui.descendants(ui.elements.get('history-batch-actions'), 'button').find(b => b.className.includes('batch-compare-trigger'));
+  assert.equal(historyCompareBtn.hidden, true, 'daily automatic fingerprint preview must hide batch-compare button');
 });

@@ -63,24 +63,29 @@ function rowOutcome(run, majority) {
   return { text: run.hasHTML ? "HTML 已就绪" : "已完成", status: "已完成", tone: "success", rank: 2 };
 }
 
-export function createBatchCompare(document, { resultNames, onSelect }) {
+export function createBatchCompare(document, { resultNames, onSelect, openDrawer, closeDrawer, footerHost, onOpenChange } = {}) {
   const node = (tag, className = "", value) => {
     const el = document.createElement(tag);
     if (className) el.className = className;
     if (value !== undefined) el.textContent = value;
     return el;
   };
-  let sortMode = "default", currentMembers = [];
-  const root = node("details", "batch-compare");
-  root.open = true;
-  root.hidden = true;
-  const summary = node("summary", "batch-compare-summary");
+  let sortMode = "default", currentMembers = [], opened = false;
+
+  const button = node("button", "quiet batch-compare-trigger", "横向对比");
+  button.type = "button";
+  button.setAttribute("aria-haspopup", "dialog");
+  button.hidden = true;
+
+  const root = node("div", "batch-compare");
+  const toolbar = node("div", "batch-compare-toolbar");
   const title = node("span", "batch-compare-title");
   const controls = node("span", "batch-compare-controls");
   const sortSelect = node("select", "batch-compare-sort");
   sortSelect.setAttribute("aria-label", "对比表排序");
   controls.append(sortSelect);
-  summary.append(title, controls);
+  toolbar.append(title, controls);
+  const hint = node("p", "help batch-compare-hint", "点击任意行可关闭面板并定位到对应结果卡片。");
   const tableWrap = node("div", "batch-compare-wrap");
   const table = node("table", "batch-compare-table");
   const thead = node("thead"), headRow = node("tr");
@@ -91,10 +96,7 @@ export function createBatchCompare(document, { resultNames, onSelect }) {
   const tbody = node("tbody");
   table.append(thead, tbody);
   tableWrap.append(table);
-  root.append(summary, tableWrap);
-
-  sortSelect.addEventListener("click", event => event.stopPropagation?.());
-  sortSelect.addEventListener("change", () => { sortMode = sortSelect.value; render(); });
+  root.append(toolbar, hint, tableWrap);
 
   function syncSortOptions(hasFingerprint) {
     const options = [
@@ -117,11 +119,9 @@ export function createBatchCompare(document, { resultNames, onSelect }) {
     sortSelect.value = sortMode;
   }
 
-  function render() {
-    if (currentMembers.length < 2) { root.hidden = true; return; }
-    root.hidden = false;
+  function computeSummary() {
+    if (currentMembers.length < 2) return null;
     const hasFingerprint = currentMembers.some(run => run.kind === "fingerprint");
-    syncSortOptions(hasFingerprint);
     const majority = hasFingerprint ? majorityPrediction(currentMembers) : "";
     const rows = currentMembers.map((run, order) => ({ run, order, outcome: rowOutcome(run, majority) }));
     const done = rows.filter(r => !isActive(r.run)).length;
@@ -130,10 +130,22 @@ export function createBatchCompare(document, { resultNames, onSelect }) {
     const parts = [`${rows.length} 份`, `${done} 已结束`];
     if (abnormal) parts.push(`${abnormal} 异常`);
     if (drift) parts.push(`${drift} 偏离多数(${majority})`);
-    const text = `横向对比 · ${parts.join(" · ")}`;
-    if (title.textContent !== text) title.textContent = text;
+    const summaryText = `横向对比 · ${parts.join(" · ")}`;
+    button.hidden = false;
+    const label = drift ? `横向对比 · ${drift} 偏离` : "横向对比";
+    if (button.textContent !== label) button.textContent = label;
+    if (drift) button.dataset.tone = "warning"; else delete button.dataset.tone;
+    button.title = summaryText;
+    button.setAttribute("aria-label", summaryText);
+    return { hasFingerprint, majority, rows, summaryText };
+  }
 
-    const sorted = [...rows];
+  function renderTable(computed) {
+    syncSortOptions(computed.hasFingerprint);
+    const titleText = computed.summaryText.replace(/^横向对比 · /, "");
+    if (title.textContent !== titleText) title.textContent = titleText;
+
+    const sorted = [...computed.rows];
     if (sortMode === "status") sorted.sort((a, b) => a.outcome.rank - b.outcome.rank || a.order - b.order);
     else if (sortMode === "elapsed") sorted.sort((a, b) => (elapsedOf(a.run) ?? Infinity) - (elapsedOf(b.run) ?? Infinity) || a.order - b.order);
     else if (sortMode === "first") sorted.sort((a, b) => (a.run.firstContentMs ?? Infinity) - (b.run.firstContentMs ?? Infinity) || a.order - b.order);
@@ -144,7 +156,18 @@ export function createBatchCompare(document, { resultNames, onSelect }) {
       const tr = node("tr", "batch-compare-row");
       tr.dataset.runId = run.id;
       tr.dataset.tone = outcome.tone;
-      tr.addEventListener("click", () => onSelect?.(run.id));
+      tr.setAttribute("tabindex", "0");
+      const pick = () => {
+        if (opened) closeDrawer?.();
+        onSelect?.(run.id);
+      };
+      tr.addEventListener("click", pick);
+      tr.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault?.();
+          pick();
+        }
+      });
       const [name, provider] = resultNames(run, false);
       const identity = readClientIdentity(run);
       const idTag = identity !== "default" ? ` · ${clientIdentityLabel(identity)}` : "";
@@ -164,11 +187,59 @@ export function createBatchCompare(document, { resultNames, onSelect }) {
     }
   }
 
+  function open() {
+    if (currentMembers.length < 2) return;
+    opened = true;
+    onOpenChange?.(true);
+    if (openDrawer) {
+      const content = openDrawer("横向对比", button, "reading", () => {
+        opened = false;
+        tbody.replaceChildren();
+        onOpenChange?.(false);
+      });
+      content.append(root);
+      if (footerHost) {
+        const closeBtn = node("button", "", "关闭");
+        closeBtn.type = "button";
+        closeBtn.addEventListener("click", () => closeDrawer?.());
+        footerHost().replaceChildren(closeBtn);
+      }
+    }
+    const info = computeSummary();
+    if (info) renderTable(info);
+  }
+
+  button.addEventListener("click", () => open());
+  sortSelect.addEventListener("change", () => {
+    sortMode = sortSelect.value;
+    if (opened) {
+      const info = computeSummary();
+      if (info) renderTable(info);
+    }
+  });
+
   return {
+    button,
     root,
+    open,
+    isOpen: () => opened,
     update(members) {
       currentMembers = Array.isArray(members) ? [...members] : [];
-      render();
+      if (currentMembers.length < 2) {
+        button.hidden = true;
+        delete button.dataset.tone;
+        if (opened) {
+          if (closeDrawer) closeDrawer();
+          else {
+            opened = false;
+            tbody.replaceChildren();
+            onOpenChange?.(false);
+          }
+        }
+        return;
+      }
+      const info = computeSummary();
+      if (opened && info) renderTable(info);
     },
     getSort: () => sortMode,
   };

@@ -20,13 +20,13 @@ async function content() {
 test('published releases use their own note format and preserve historical installation commands', async () => {
   const { releaseNotes, formatReleaseNotes } = await content();
   const published = releaseNotes.filter(item => !item.local);
-  assert.deepEqual(published.map(item => item.version), ['1.3.0', '1.2.2', '1.2.1', '1.2.0', '1.1.3', '1.1.2', '1.1.1', '1.1.0', '1.0.9', '1.0.8', '1.0.7', '1.0.6', '1.0.5', '1.0.4', '1.0.3', '1.0.2', '1.0.1', '1.0.0']);
+  assert.deepEqual(published.map(item => item.version), ['1.3.1', '1.3.0', '1.2.2', '1.2.1', '1.2.0', '1.1.3', '1.1.2', '1.1.1', '1.1.0', '1.0.9', '1.0.8', '1.0.7', '1.0.6', '1.0.5', '1.0.4', '1.0.3', '1.0.2', '1.0.1', '1.0.0']);
   for (const release of published) {
     const body = formatReleaseNotes(release);
     const headings = [...body.matchAll(/^## (.+)$/gm)].map(match => match[1]);
-    if (['1.3.0', '1.2.2', '1.2.1', '1.2.0', '1.1.3', '1.1.2', '1.1.1', '1.1.0'].includes(release.version)) {
+    if (['1.3.1', '1.3.0', '1.2.2', '1.2.1', '1.2.0', '1.1.3', '1.1.2', '1.1.1', '1.1.0'].includes(release.version)) {
       assert.deepEqual(headings, ['更新内容']);
-      assert.deepEqual([...body.matchAll(/^### (.+)$/gm)].map(match => match[1]), release.version === '1.2.2' ? ['更新', '优化'] : release.version === '1.2.1' ? ['更新', '修复'] : release.version === '1.2.0' ? ['更新', '优化'] : release.version === '1.1.3' ? ['修复'] : release.version === '1.1.2' ? ['优化', '修复'] : ['更新', '优化', '修复']);
+      assert.deepEqual([...body.matchAll(/^### (.+)$/gm)].map(match => match[1]), release.version === '1.3.1' ? ['优化', '修复'] : release.version === '1.2.2' ? ['更新', '优化'] : release.version === '1.2.1' ? ['更新', '修复'] : release.version === '1.2.0' ? ['更新', '优化'] : release.version === '1.1.3' ? ['修复'] : release.version === '1.1.2' ? ['优化', '修复'] : ['更新', '优化', '修复']);
       assert.ok(!body.includes('安装与升级'));
       assert.ok(!body.includes('项回归通过'));
     } else {
@@ -45,17 +45,17 @@ test('display dates follow actual GitHub publication times in Beijing time', asy
   for (const release of releaseNotes.filter(item => !item.local)) {
     if (release.publishedAt) {
       assert.equal(release.date, new Date(Date.parse(release.publishedAt) + 8 * 3600000).toISOString().slice(0, 10));
-    } else if (release.version === '1.3.0') {
-      assert.equal(release.date, '2026-12-18', 'The prepared release date must be verified against GitHub after publishing');
+    } else if (release.version === '1.3.1') {
+      assert.equal(release.date, '2026-12-21', 'The prepared release date must be verified against GitHub after publishing');
     } else {
       assert.equal(release.version, '1.1.3', 'Historical releases must keep their actual GitHub timestamp');
       assert.equal(release.date, '2026-12-13', 'The prepared release date must be verified against GitHub after publishing');
     }
-    const owner = ['1.3.0', '1.2.2', '1.2.1', '1.2.0'].includes(release.version) ? 'unisong' : 'xiaopeng66';
+    const owner = ['1.3.1', '1.3.0', '1.2.2', '1.2.1', '1.2.0'].includes(release.version) ? 'unisong' : 'xiaopeng66';
     assert.equal(release.url, `https://github.com/${owner}/magpie-model-lab/releases/tag/v${release.version}`);
   }
   const latestPublished = releaseNotes.find(release => !release.local);
-  assert.equal(latestPublished.url, 'https://github.com/unisong/magpie-model-lab/releases/tag/v1.3.0');
+  assert.equal(latestPublished.url, 'https://github.com/unisong/magpie-model-lab/releases/tag/v1.3.1');
 });
 
 test('historical validation evidence and the 1.0.4 limits remain historical facts', async () => {

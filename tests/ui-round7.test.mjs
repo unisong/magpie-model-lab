@@ -115,7 +115,7 @@ test('new schemes save parameters edited in the modal while the main settings st
   const name = input('方案名称'); name.value = '独立编辑'; await name.fire('input');
   const timeout = input('方案生成超时'); timeout.value = '900'; await timeout.fire('input');
   const cap = input('方案输出上限'); cap.value = '0'; await cap.fire('input');
-  const concurrency = input('方案每批并行数'); concurrency.value = '5'; await concurrency.fire('input');
+  const concurrency = input('方案单站点并行数'); concurrency.value = '5'; await concurrency.fire('input');
   const prompt = input('方案动画提示词'); prompt.value = 'modal prompt'; await prompt.fire('input');
   await action('保存为新方案').fire('click');
   assert.deepEqual(writes[0], { name: '独立编辑', kind: 'pelican', parameters: { prompt: 'modal prompt', maxTokens: 0, timeoutMs: 900000, concurrency: 5, api: 'auto' } });
@@ -192,8 +192,8 @@ test('saved unavailable models retain their effort settings and duplicate model 
 test('a rejected scheme save retains edited inputs and can be corrected without changing main parameters', async t => {
   let rejected = true;
   const { ui, writes, input, action } = await presetEditor(t, initial(), { beforeSettings: ({ request }) => { if (request.body && rejected) throw Object.assign(new Error('模拟保存拒绝'), { status: 400 }); } });
-  input('方案名称').value = '失败后保留'; await input('方案名称').fire('input'); input('方案每批并行数').value = '9'; await input('方案每批并行数').fire('input');
-  await action('保存为新方案').fire('click'); assert.equal(writes.length, 0); assert.equal(input('方案每批并行数').value, '9'); assert.match(ui.descendants(ui.elements.get('drawer-content')).find(item => item.id === 'phase-preset-status').textContent, /模拟保存拒绝.*输入已保留/);
+  input('方案名称').value = '失败后保留'; await input('方案名称').fire('input'); input('方案单站点并行数').value = '9'; await input('方案单站点并行数').fire('input');
+  await action('保存为新方案').fire('click'); assert.equal(writes.length, 0); assert.equal(input('方案单站点并行数').value, '9'); assert.match(ui.descendants(ui.elements.get('drawer-content')).find(item => item.id === 'phase-preset-status').textContent, /模拟保存拒绝.*输入已保留/);
   assert.equal(action('保存为新方案').disabled, false); rejected = false;
   await action('保存为新方案').fire('click'); assert.equal(writes.length, 1); assert.equal(writes[0].parameters.concurrency, 9); assert.equal(ui.elements.get('concurrency').value, '2');
 });

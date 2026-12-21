@@ -20,6 +20,7 @@
   - **防背题推理变体题集**：在「糖果测试」保留原题（答案 **21**）的同时，新增 3 道经穷举证明唯一解的变体推理题（三盒盲抽异色配对 **19**、分组钥匙配对六锁 **9**、十一环灯单灯点亮 **7**），支持单题切换或 3 题全套连测。
   - **自动跟随系统 / Magpie 宿主亮暗主题**：默认实时跟随操作系统（`prefers-color-scheme`）与 Magpie 窗口切换亮暗模式，同时支持通过右上角主题按钮或「本地设置 → 外观主题」在「跟随系统 / 固定浅色 / 固定深色」之间切换并持久化记忆。
   - **429 / 瞬时网络异常可选单次退避重试**：在「测试设置 → 高级设置」与「本地设置 → 请求控制」提供双向同步开关（默认关闭），覆盖手动批次与自动计划；遇 HTTP 429、上游瞬时 5xx/408 或连接中断时释放并行槽位并退避重试 1 次，自动清空首次半截输出并准确记入用量账本，绝不重试认证错误、模型拒绝、超时或主动取消。
+  - **多站点高效对比与调度**：顶部常驻「一键停止检测 / 停止全部」与「正在生成」胶囊快捷取消；跨供应商同时开跑且并行数按「单站点」限制，指纹样本跨模型轮询入队；提供搜索结果一键全选、按供应商覆盖客户端身份、本批次及「历史批次 1–5」右侧抽屉按需展开「横向对比」与一键「复测异常」。
 
 ## 功能概览
 
@@ -84,7 +85,7 @@ magpie plugin autoupdate github:unisong/magpie-model-lab on
 
 ### 自动测试
 
-为每个模型／账号目标分别设置糖果和动画计划，支持指定时刻、固定间隔、工作日、周末、自选星期和时区。每个目标、每种测试、每计划日最多 **24 次**；自动糖果测试每个时刻执行一次原题，自动页不含指纹测试。
+为每个模型／账号目标分别设置糖果、指纹和动画计划，支持指定时刻、固定间隔、工作日、周末、自选星期和时区。每个目标、每种测试、每计划日最多 **24 次**；自动糖果测试每个时刻执行一次原题。
 
 **新计划默认暂停，启用后只执行未来时刻。** Magpie 插件服务需要持续运行，休眠、退出或崩溃期间错过的时刻不补跑。修改计划可复用同一目标、同一测试类型、同一原定执行分钟的已有结果。时区和跨午夜规则见 [自动测试说明](docs/favorites-guide.md)。
 
@@ -112,7 +113,7 @@ magpie plugin autoupdate github:unisong/magpie-model-lab on
 
 ### 请求控制与每日用量
 
-右上角「本地设置 → 请求控制」可按供应商／固定账号设置并行上限和请求启动间隔，统一协调手动批次与自动计划。HTTP 429 会暂停同一目标的新请求，其他可执行目标继续运行；失败请求不自动重试。
+右上角「本地设置 → 请求控制」可按供应商／固定账号设置并行上限和请求启动间隔，统一协调手动批次与自动计划。HTTP 429 会暂停同一目标的新请求，其他可执行目标继续运行；可按需开启 429 与瞬时网络异常单次退避重试（默认关闭）。
 
 「每日用量」按供应商／账号展示请求数、已知 Token、输入、输出、缓存读取与命中率，接口提供时另列缓存写入。指纹每次采样分别记账，删除历史不减少用量；未返回的用量标为未知，不推算费用。结果卡片优先显示思考／输出 Token，尚未返回用量时显示流式字符数；输出可能包含思考，两项不能直接相加。
 
@@ -132,7 +133,7 @@ magpie plugin autoupdate github:unisong/magpie-model-lab on
 
 ## 文档与开发
 
-[使用说明](docs/usage.md) · [自动测试说明](docs/favorites-guide.md) · [发布与发现指南](docs/publishing.md) · [发行说明](https://github.com/xiaopeng66/magpie-model-lab/releases)
+[使用说明](docs/usage.md) · [自动测试说明](docs/favorites-guide.md) · [发布与发现指南](docs/publishing.md) · [发行说明](https://github.com/unisong/magpie-model-lab/releases)
 
 源码使用原生 HTML/CSS/JavaScript 与 Node/Bun，无前端构建步骤。使用 **Node 22+ 或 Bun** 独立调试：
 
@@ -164,6 +165,7 @@ Additional enhancements maintained in this repository:
 - **Anti-memorization reasoning variant suite**: keeps the original candy puzzle (answer **21**) as default and adds 3 mathematically verified exact-number logic variants (answers **19**, **9**, **7**), runnable individually or as a 3-question suite.
 - **Automatic system & host light/dark theme**: follows OS (`prefers-color-scheme`) and Magpie window theme changes in real time by default, with 3-state switching (`Auto / Light / Dark`) in the header button and Local Settings, persisted locally.
 - **Optional single backoff retry for HTTP 429 & transient network errors**: opt-in toggle synced between Advanced Settings and Local Settings → Request Controls across manual batches and scheduled runs; releases concurrency slots on 429, transient upstream 408/5xx, or socket/SSE drops before retrying once with clean buffer reset and accurate usage accounting.
+- **High-efficiency multi-provider benchmarking & drawer comparison**: sticky Stop All button and running-batch quick cancel, cross-provider parallel start with per-provider concurrency limits, round-robin fingerprint sample queueing, filtered model select-all, per-provider client identity overrides, on-demand right-side drawer batch comparison, and one-click abnormal retest across both current and recent history batches.
 
 Model Lab is a Magpie plugin for comparing models across your configured providers and accounts, including multiple API keys for the same model.
 

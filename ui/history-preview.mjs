@@ -66,6 +66,20 @@ export function renderDailyHistory(group, container, { node, text, button, model
     container.append(navigation, gallery); update(group); return { update, revealRun, dispose: () => sizes?.disconnect() };
   }
 
+  const isFingerprint = group.kind === 'fingerprint';
+  const fpPrediction = run => run?.fingerprint?.prediction || run?.analysis?.results?.[0]?.display_name || run?.analysis?.results?.[0]?.model || '';
+  const fpMismatch = run => Boolean(run?.fingerprint?.mismatch || run?.routing?.verification === 'mismatch');
+  function primaryFpCandidate(records) {
+    const counts = new Map();
+    for (const run of records) {
+      if (run?.status !== 'completed' || fpMismatch(run)) continue;
+      const name = fpPrediction(run);
+      if (name) counts.set(name, (counts.get(name) || 0) + 1);
+    }
+    let best = '', bestCount = 0;
+    for (const [name, count] of counts) if (count > bestCount) { best = name; bestCount = count; }
+    return best;
+  }
   const summaries = node('div', 'favorite-candy-grid history-daily-candy-grid'), summaryRecords = [];
   const selection = node('section', 'history-time-selection'), note = node('p', 'help'), results = node('div', 'results-grid');
   selection.append(note, results); selection.hidden = true;
@@ -84,12 +98,12 @@ export function renderDailyHistory(group, container, { node, text, button, model
   for (const model of targetIds) {
     const run = group.runs.find(record => identity(record) === model), card = node('article', 'favorite-candy-card history-candy-summary'), metric = node('div', 'candy-metric');
     const ratio = node('strong', 'candy-ratio'), summary = node('span', 'help'), exceptions = node('p', 'exception-summary'), bars = node('div', 'candy-bars');
-    metric.append(node('span', 'metric-caption', '答案命中率'), ratio, summary); card.append(heading(run), metric, exceptions, bars);
-    bars.setAttribute('role', 'group'); bars.setAttribute('aria-label', `${title(run)} 的 ${group.date} 糖果结果`);
+    metric.append(node('span', 'metric-caption', isFingerprint ? '最常匹配候选' : '答案命中率'), ratio, summary); card.append(heading(run), metric, exceptions, bars);
+    bars.setAttribute('role', 'group'); bars.setAttribute('aria-label', `${title(run)} 的 ${group.date} ${isFingerprint ? '指纹' : '糖果'}结果`);
     summaries.append(card); summaryRecords.push({ model, name: title(run), bars, controls: new Map(), ratio, summary, exceptions });
   }
   const legend = node('p', 'status-legend history-slot-legend');
-  for (const [label, type] of [['答案匹配', 'match'], ['答案不匹配', 'mismatch'], ['失败 / 中断', 'failure'], ['无结果', 'pending']]) { const item = node('span'); item.append(node('i', `legend-${type}`), node('span', '', label)); legend.append(item); }
+  for (const [label, type] of isFingerprint ? [['候选一致', 'match'], ['候选变动 / 路由不符', 'mismatch'], ['失败 / 中断', 'failure'], ['无结果', 'pending']] : [['答案匹配', 'match'], ['答案不匹配', 'mismatch'], ['失败 / 中断', 'failure'], ['无结果', 'pending']]) { const item = node('span'); item.append(node('i', `legend-${type}`), node('span', '', label)); legend.append(item); }
   legend.append(node('span', '', '点击时段查看该模型，再次点击收起'));
   container.append(summaries, legend, selection);
   function update(current) {
@@ -108,7 +122,10 @@ export function renderDailyHistory(group, container, { node, text, button, model
     }) : current.times.map(at => [at, when(at)]);
     const keys = new Set(slots.map(([at, label]) => at || label));
     for (const { model, name, bars, controls, ratio, summary, exceptions } of summaryRecords) {
-      const times = byModel.get(model);
+      const times = byModel.get(model) || new Map();
+      const records = [...times.values()].flat();
+      const validFp = isFingerprint ? records.filter(run => run.status === 'completed' && !fpMismatch(run) && fpPrediction(run)) : [];
+      const primary = isFingerprint ? primaryFpCandidate(validFp) : '';
       for (const [key, control] of controls) if (!keys.has(key)) { control.remove(); controls.delete(key); }
       for (const [index, [at, clock]] of slots.entries()) {
         const key = at || clock;
@@ -125,16 +142,41 @@ export function renderDailyHistory(group, container, { node, text, button, model
           });
         }
         const attempts = times.get(at) || [], run = attempts.find(record => record.status === 'completed') || attempts[0];
-        const verdict = !run ? 'waiting' : active(run) ? run.status : run.status === 'completed' ? readGrade(run)?.verdict || 'review' : 'incomplete';
-        const label = ({ match: '答案匹配', mismatch: '答案不匹配', review: '待复核', running: '测试中', queued: '排队中' })[verdict]
-          || (run ? ({ error: '请求失败', cancelled: '已取消', interrupted: '已中断', truncated: '已截断' })[run.status] || '未完成' : '无结果');
+        let verdict, label;
+        if (isFingerprint) {
+          if (!run) { verdict = 'waiting'; label = '无结果'; }
+          else if (active(run)) { verdict = run.status; label = run.status === 'running' ? '采样中' : '排队中'; }
+          else if (fpMismatch(run)) { verdict = 'mismatch'; label = '路由不符'; }
+          else if (run.status === 'completed') {
+            const pred = fpPrediction(run);
+            if (!pred) { verdict = 'review'; label = '未识别候选'; }
+            else {
+              const pct = Number.isFinite(run.fingerprint?.probability) ? ` (${Math.round(run.fingerprint.probability * 100)}%)` : '';
+              const changed = Boolean(primary && pred !== primary);
+              verdict = changed ? 'mismatch' : 'match';
+              label = `${changed ? '候选变动 · ' : ''}${pred}${pct}`;
+            }
+          } else if (run.status === 'invalid') { verdict = 'review'; label = '无法评分'; }
+          else { verdict = 'incomplete'; label = ({ error: '检测失败', cancelled: '已取消', interrupted: '已中断', truncated: '已截断' })[run.status] || '未完成'; }
+        } else {
+          verdict = !run ? 'waiting' : active(run) ? run.status : run.status === 'completed' ? readGrade(run)?.verdict || 'review' : 'incomplete';
+          label = ({ match: '答案匹配', mismatch: '答案不匹配', review: '待复核', running: '测试中', queued: '排队中' })[verdict]
+            || (run ? ({ error: '请求失败', cancelled: '已取消', interrupted: '已中断', truncated: '已截断' })[run.status] || '未完成' : '无结果');
+        }
         control.disabled = !run; control.dataset.verdict = verdict; control.title = `${name} · ${clock} · ${label}`; control.setAttribute('aria-label', control.title);
         if (bars.children[index] !== control) bars.insertBefore(control, bars.children[index] || null);
       }
-      const records = [...times.values()].flat();
-      const match = records.filter(run => run.status === 'completed' && readGrade(run)?.verdict === 'match').length, mismatch = records.filter(run => run.status === 'completed' && readGrade(run)?.verdict === 'mismatch').length;
-      text(ratio, match + mismatch ? `${Math.round(match / (match + mismatch) * 100)}%` : '—'); text(summary, `${match} / ${match + mismatch} 个可判定结果`);
-      text(exceptions, `请求失败 ${records.filter(run => run.status === 'error').length} · 中断 ${records.filter(run => run.status === 'interrupted').length}`);
+      if (isFingerprint) {
+        const hasRouteMismatch = records.some(fpMismatch), distinct = new Set(validFp.map(fpPrediction)).size;
+        ratio.className = 'candy-ratio' + (primary || hasRouteMismatch ? ' candy-progress-label' : '');
+        text(ratio, primary ? primary : hasRouteMismatch ? '路由不符' : '—'); ratio.title = ratio.textContent;
+        text(summary, validFp.length ? (distinct > 1 ? `检出 ${distinct} 种候选 · ${validFp.filter(run => fpPrediction(run) === primary).length}/${validFp.length} 次为首选` : `${validFp.length} / ${validFp.length} 次候选一致${hasRouteMismatch ? ' · 含路由不符' : ''}`) : hasRouteMismatch ? '实际路由与目标不一致' : '0 次有效采样');
+        text(exceptions, `检测失败 ${records.filter(run => run.status === 'error' || run.status === 'invalid').length} · 中断 ${records.filter(run => run.status === 'interrupted').length}`);
+      } else {
+        const match = records.filter(run => run.status === 'completed' && readGrade(run)?.verdict === 'match').length, mismatch = records.filter(run => run.status === 'completed' && readGrade(run)?.verdict === 'mismatch').length;
+        text(ratio, match + mismatch ? `${Math.round(match / (match + mismatch) * 100)}%` : '—'); text(summary, `${match} / ${match + mismatch} 个可判定结果`);
+        text(exceptions, `请求失败 ${records.filter(run => run.status === 'error').length} · 中断 ${records.filter(run => run.status === 'interrupted').length}`);
+      }
     }
     renderSelection();
   }

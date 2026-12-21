@@ -355,6 +355,14 @@ test('UI syncs #transient-retry with local settings, resets partial stream on re
       }
       return { revision: state.revision, changed: body.patch, recoveryError: '' };
     },
+    detail: () => ({
+      id: runId, batchId, kind: 'pelican', model: 'fixture/one', modelName: 'One', provider: 'fixture', providerName: 'Fixture',
+      status: 'completed', retryCount: 1, createdAt, startedAt: createdAt, finishedAt: createdAt, elapsedMs: 1200,
+      hasHTML: true, html: '<!doctype html><html><body>ok</body></html>', content: '<!doctype html><html><body>ok</body></html>', reasoning: '',
+      usage: { prompt_tokens: 10, completion_tokens: 40, total_tokens: 50 },
+      tokens: { output: 40, total: 50 },
+      progress: { schema: 1, revision: 4, phase: 'ended', firstEventAt: createdAt, firstReasoningAt: null, firstOutputAt: createdAt, lastDataAt: createdAt },
+    }),
     request: undefined,
   });
   t.after(() => ui.closeStream());
@@ -370,8 +378,8 @@ test('UI syncs #transient-retry with local settings, resets partial stream on re
   assert.deepEqual(patches[0], { transientRetry: true });
   assert.equal(sidebarToggle.checked, true);
 
-  // Verify live stream reset on running -> queued retry transition
-  ui.event('delta', { id: runId, content: 'STALE_CHUNK', contentChars: 11 });
+  // Verify live stream reset on running -> queued retry transition (including usageRevision)
+  ui.event('delta', { id: runId, content: 'STALE_CHUNK', contentChars: 11, usage: { prompt_tokens: 5, completion_tokens: 7, total_tokens: 12 }, tokens: { output: 7, total: 12 }, usageRevision: 3 });
   ui.event('run', { run: { id: runId, batchId, kind: 'pelican', model: 'fixture/one', modelName: 'One', provider: 'fixture', providerName: 'Fixture', status: 'queued', retryCount: 1, createdAt, startedAt: null, contentChars: 0, reasoningChars: 0, progress: { schema: 1, revision: 2, phase: 'queued', firstEventAt: null, firstReasoningAt: null, firstOutputAt: null, lastDataAt: null } } });
   await waitFor(() => {
     ui.flushFrames();
@@ -380,6 +388,15 @@ test('UI syncs #transient-retry with local settings, resets partial stream on re
   });
   const card = ui.descendants(ui.elements.get('results'), 'article').find(el => el.dataset.runId === runId);
   assert.ok(ui.descendants(card, 'p').some(p => p.textContent.includes('瞬时异常退避重试中')));
+
+  // Attempt 2 completes and detail drawer retains Attempt 2 usage/tokens instead of wiping via stale usageRevision
+  ui.event('run', { run: { id: runId, batchId, kind: 'pelican', model: 'fixture/one', modelName: 'One', provider: 'fixture', providerName: 'Fixture', status: 'completed', retryCount: 1, hasHTML: true, createdAt, startedAt: createdAt, finishedAt: createdAt, elapsedMs: 1200, progress: { schema: 1, revision: 4, phase: 'ended', firstEventAt: createdAt, firstReasoningAt: null, firstOutputAt: createdAt, lastDataAt: createdAt } } });
+  await waitFor(() => { ui.flushFrames(); return card.dataset.state === 'completed'; });
+  const detailBtn = ui.descendants(card, 'button').find(btn => btn.textContent === '查看详情');
+  assert.ok(detailBtn);
+  await detailBtn.fire('click');
+  await waitFor(() => ui.descendants(ui.elements.get('drawer-content')).some(el => el.className === 'usage-value' && el.textContent === '40'));
+  await ui.elements.get('drawer-close').fire('click');
 
   // Verify lab-tools config import draft accepts transientRetry, theme, and fingerprint plans + local checkbox toggle
   let transientFlag = true;

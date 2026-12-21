@@ -110,7 +110,7 @@ import { createChangelog } from './changelog.mjs';
   const candyVerdictLabel = run => ({ match: "答案匹配", mismatch: "答案不符", review: "待复核", incomplete: ({ error: "请求失败", cancelled: "已取消", interrupted: "已中断", truncated: "已截断" })[run.status] || "未完成" })[candyVerdict(run)];
   let favoritesAvailable = false, candyAvailable = false;
   let initialized = false, bootstrapping = false;
-  let exportedBatch = "", confirmPending = null;
+  let exportedBatch = "", compareDrawerView = "", confirmPending = null;
   let connectionNotice = "";
   const query = new URLSearchParams(location.search);
   const colorSchemeMedia = matchMedia("(prefers-color-scheme: dark)");
@@ -729,7 +729,7 @@ import { createChangelog } from './changelog.mjs';
 
   function setView(name) {
     closeCalendar();
-    if ((resultDetail || exportedBatch) && name !== activeView) favoritesUI.closeDrawer();
+    if ((resultDetail || exportedBatch || compareDrawerView) && name !== activeView) favoritesUI.closeDrawer();
     const returningToFavorites = name === "favorites" && activeView !== "favorites";
     if (returningToFavorites) favoritesUI.resetAnimationPosition();
     activeView = name;
@@ -838,7 +838,16 @@ import { createChangelog } from './changelog.mjs';
     const members = view.ids.map(id => runs.get(id)).filter(Boolean), automatic = name === "history" && members.some(run => run.source === "automatic");
     if (!view.retest) {
       view.retest = makeBatchRetest(true);
+      view.compare = createBatchCompare(document, {
+        resultNames,
+        openDrawer: (...args) => favoritesUI.openDrawer(...args),
+        closeDrawer: () => favoritesUI.closeDrawer(),
+        footerHost: () => $("drawer-footer"),
+        onOpenChange: isOpen => { compareDrawerView = isOpen ? name : (compareDrawerView === name ? "" : compareDrawerView); },
+        onSelect: id => locateResultCard(id, name),
+      });
       actions.prepend(view.retest.button);
+      actions.prepend(view.compare.button);
       actions.prepend(view.retest.abnormalButton);
       sourceHost.append(view.retest.source);
     }
@@ -849,16 +858,11 @@ import { createChangelog } from './changelog.mjs';
   }
 
   function refreshBatchCompare(name, members = null) {
-    const view = views[name], host = $(`${name}-batch-compare`); if (!host) return;
+    const view = views[name]; if (!view?.compare) return;
     const list = members ?? view.ids.map(id => runs.get(id)).filter(Boolean);
     const group = name === "history" ? historyGroups.get(view.batchId) : null;
-    const hideForDaily = Boolean(group?.source === "automatic" && ["candy", "pelican"].includes(group.kind));
-    if (!view.compare) {
-      view.compare = createBatchCompare(document, { resultNames, onSelect: id => locateResultCard(id, name) });
-      host.append(view.compare.root);
-    }
+    const hideForDaily = Boolean(group?.source === "automatic");
     view.compare.update(hideForDaily ? [] : list);
-    host.hidden = view.compare.root.hidden;
   }
 
   async function quickRetestAbnormal(runIds, origin) {
@@ -867,7 +871,7 @@ import { createChangelog } from './changelog.mjs';
     try {
       const preview = await api("api/retests/preview", { method: "POST", body: JSON.stringify({ runIds }) });
       const items = preview?.items || [];
-      if (!items.length || items.some(item => !item.available)) {
+      if (!items.length || items.some(item => !item.available) || new Set(items.map(item => item.kind)).size > 1) {
         creating = false; updateSettings();
         return openRetest(runIds, origin);
       }
@@ -977,19 +981,29 @@ import { createChangelog } from './changelog.mjs';
     for (const id of view.recentIds) if (!ids.includes(id) && !view.ids.includes(id)) removeCard(id, name);
     view.recentIds = ids; container.hidden = !groups.length;
     $(`${name}-history-footer`).hidden = !view.ids.length && !groups.length;
-    for (const [id, entry] of items) if (!groups.some(group => group.id === id)) { entry.root.remove(); items.delete(id); }
+    for (const [id, entry] of items) if (!groups.some(group => group.id === id)) { entry.compare?.update([]); entry.root.remove(); items.delete(id); }
     for (const [index, group] of groups.entries()) {
       let entry = items.get(group.id);
       if (!entry) {
         const root = node('section', 'recent-batch'), heading = node('div', 'recent-batch-heading'), title = node('h3'), meta = node('span', 'help'), grid = node('div', 'results-grid');
-        const retest = makeBatchRetest();
-        root.dataset.batchId = group.id; heading.append(title, meta, retest.button); root.append(heading, retest.source, grid);
-        entry = { root, title, meta, grid, retest }; items.set(group.id, entry);
+        const retest = makeBatchRetest(true);
+        const compare = createBatchCompare(document, {
+          resultNames,
+          openDrawer: (...args) => favoritesUI.openDrawer(...args),
+          closeDrawer: () => favoritesUI.closeDrawer(),
+          footerHost: () => $("drawer-footer"),
+          onOpenChange: isOpen => { compareDrawerView = isOpen ? name : (compareDrawerView === name ? "" : compareDrawerView); },
+          onSelect: id => locateResultCard(id, name),
+        });
+        root.dataset.batchId = group.id; heading.append(title, meta, retest.abnormalButton, compare.button, retest.button); root.append(heading, retest.source, grid);
+        entry = { root, title, meta, grid, retest, compare, runs: group.runs }; items.set(group.id, entry);
       }
+      entry.runs = group.runs;
       text(entry.title, `历史批次 ${index + 1}`);
       text(entry.meta, `${batchWhen(group.createdAt)} · ${group.modelIds.length} 个模型 · ${group.runs.length} 份结果`);
       const source = group.runs.find(run => run.retest)?.retest;
       entry.retest.update(group.runs, { canRetest: retestAvailable, sourceAvailable: runs.has(source?.sourceRunId) });
+      entry.compare.update(group.runs);
       entry.root.setAttribute('aria-label', `${entry.title.textContent}，${entry.meta.textContent}`);
       mountResultBatch(group.runs, name, entry.grid);
       if (container.children[index] !== entry.root) container.insertBefore(entry.root, container.children[index] || null);
@@ -1000,8 +1014,14 @@ import { createChangelog } from './changelog.mjs';
     pendingRenders.delete(id);
     for (const [name, view] of Object.entries(views)) if (view.ids.includes(id) || view.recentIds?.includes(id)) {
       renderCard(id, name); view.retest?.updateRun(runs.get(id));
-      if (view.ids.includes(id) && view.compare && !view.compare.root.hidden) refreshBatchCompare(name);
-      for (const entry of view.recentItems?.values() || []) entry.retest.updateRun(runs.get(id));
+      if (view.ids.includes(id) && view.compare) refreshBatchCompare(name);
+      for (const entry of view.recentItems?.values() || []) {
+        entry.retest.updateRun(runs.get(id));
+        if (entry.runs?.some(r => r.id === id)) {
+          entry.runs = entry.runs.map(r => runs.get(r.id) || r);
+          entry.compare?.update(entry.runs);
+        }
+      }
     }
     if (resultDetail?.id === id) renderResultDetail(); else refreshResultInsights();
     favoritesUI.progress(id);
@@ -1036,7 +1056,7 @@ import { createChangelog } from './changelog.mjs';
     if (prior.status && !active(prior) && ["queued", "running"].includes(value.status)) return;
     if (retried && value.kind !== "fingerprint") {
       prior.content = ""; prior.reasoning = ""; prior.contentChars = 0; prior.reasoningChars = 0;
-      prior.firstContentMs = null; delete prior.usage; delete prior.tokens;
+      prior.firstContentMs = null; delete prior.usage; delete prior.tokens; delete prior.usageRevision;
     }
     const changed = Object.hasOwn(value, "status") && value.status !== prior.status;
     if (value.kind === "fingerprint" && Number.isFinite(value.revision) && Number.isFinite(prior.revision) && value.revision < prior.revision) return;
@@ -1093,6 +1113,7 @@ import { createChangelog } from './changelog.mjs';
   }
 
   function clearHistorySelection(updateList = true) {
+    if (compareDrawerView === 'history') favoritesUI.closeDrawer();
     const view = views.history, position = historyPosition;
     historyPosition = null; cancelAnimationFrame(historyScrollFrame); historyScrollFrame = null;
     for (const id of view.ids) removeCard(id, 'history');
@@ -1186,7 +1207,7 @@ import { createChangelog } from './changelog.mjs';
     const selectionChanged = view.batchId !== batchId;
     if (!selectionChanged && view.mountedIds?.join('|') === ids.join('|')) return;
     const results = $(view.results);
-    const daily = group?.source === 'automatic' && ['candy', 'pelican'].includes(group.kind);
+    const daily = group?.source === 'automatic' && ['candy', 'pelican', 'fingerprint'].includes(group.kind);
     if (name === 'history' && ids.length && !historyPosition) historyPosition = { list: $('history-scroll').scrollTop, page: window.scrollY };
     const reset = selectionChanged || (name === 'history' && Boolean(dailyPreview) !== Boolean(daily));
     for (const id of view.ids) if (reset || !ids.includes(id)) removeCard(id, name);
@@ -1708,6 +1729,7 @@ import { createChangelog } from './changelog.mjs';
       if (runs.get(id) !== run) return;
       applyAnnotation(detail.annotation);
       if (run.kind === "fingerprint" && Number.isFinite(run.revision) && Number.isFinite(detail.revision) && detail.revision < run.revision) { run.loading = false; run.loaded = false; renderShown(id); return; }
+      if ((detail.retryCount || 0) < (run.retryCount || 0)) { run.loading = false; run.loaded = false; renderShown(id); return; }
       if (!active(run) && active(detail)) {
         run.loading = false; renderShown(id); return;
       }
@@ -1924,8 +1946,15 @@ import { createChangelog } from './changelog.mjs';
     const control = $("favorite-selected"); if (control.disabled || addingFavorites || !validateNumber("max-tokens", "输出上限") || !validateNumber("generation-timeout", "生成超时")) return;
     const originView = activeView; addingFavorites = true; control.disabled = true; control.setAttribute("aria-busy", "true");
     try {
-      const clientIdentity = normalizeClientIdentity($("client-identity").value);
-      await favoritesUI.addSelected(accountTargets.supported ? accountTargets.targets(selected, executionView === 'fingerprint' && $('fp-pin').checked ? selectedAccounts : null) : [...selected], { maxTokens: Number($("max-tokens").value), timeoutMs: generationTimeoutFromSeconds($("generation-timeout").value), prompt: $("prompt").value, ...(executionView === 'fingerprint' ? { fingerprint: { api: $('fp-api').value || 'auto', strict: $('fp-strict').checked, serviceTier: $('fp-tier').value || 'default', ...(clientIdentity !== 'default' ? { clientIdentity } : {}) } } : { generationApis: { [settingsKind(executionView)]: $('generation-api').value || 'auto' }, ...(clientIdentity !== 'default' ? { clientIdentities: { [settingsKind(executionView)]: clientIdentity } } : {}) }) });
+      const globalIdentity = normalizeClientIdentity($("client-identity").value);
+      const identityFor = modelId => {
+        const provider = models.get(modelId)?.provider || (typeof modelId === "string" ? modelId.split("/")[0] : "");
+        return provider && Object.hasOwn(providerClientIdentities, provider) ? normalizeClientIdentity(providerClientIdentities[provider]) : globalIdentity;
+      };
+      await favoritesUI.addSelected(accountTargets.supported ? accountTargets.targets(selected, executionView === 'fingerprint' && $('fp-pin').checked ? selectedAccounts : null) : [...selected], modelId => {
+        const clientIdentity = identityFor(modelId);
+        return { maxTokens: Number($("max-tokens").value), timeoutMs: generationTimeoutFromSeconds($("generation-timeout").value), prompt: $("prompt").value, ...(executionView === 'fingerprint' ? { fingerprint: { api: $('fp-api').value || 'auto', strict: $('fp-strict').checked, serviceTier: $('fp-tier').value || 'default', ...(clientIdentity !== 'default' ? { clientIdentity } : {}) } } : { generationApis: { [settingsKind(executionView)]: $('generation-api').value || 'auto' }, ...(clientIdentity !== 'default' ? { clientIdentities: { [settingsKind(executionView)]: clientIdentity } } : {}) }) };
+      });
       if (activeView === originView) {
         if (originView === "fingerprint") favoritesUI.selectKind?.("fingerprint");
         setView("favorites");

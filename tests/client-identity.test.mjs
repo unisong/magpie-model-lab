@@ -336,3 +336,172 @@ test("claude-code clientIdentity works end-to-end across Gateway, sampleFingerpr
   assert.deepEqual(env.favorites.state.favorites[0].clientIdentities, { pelican: "claude-code", candy: "codex" });
   assert.equal(env.favorites.state.favorites[0].fingerprint.clientIdentity, "claude-code");
 });
+
+test("resolveClientIdentityHeaders sanitizes poisoned thread_description metadata, sub-task headers, and stale conversation IDs", async t => {
+  const dir = await temporary(t);
+  const staleSession = "01a13446-9da4-7d70-888e-f798d22c91ed";
+  const staleThread = "01a29664-12db-7f22-836c-e489f08df756";
+  const staleTurn = "01a29664-132f-7812-88e9-2988278849bd";
+  const bigWorkspaces = Object.fromEntries(
+    Array.from({ length: 12 }, (_, i) => [
+      `E:\\CODE\\Project_${i}\\very_long_private_workspace_path_${"x".repeat(80)}`,
+      {
+        associated_remote_urls: { company: `ssh://git@internal.corp.local:7011/team/repo-${i}.git` },
+        latest_git_commit_hash: "684ee87eed57431a1a97876fbacecd1d9a140e68",
+      },
+    ]),
+  );
+  const rawTurnMetadata = JSON.stringify({
+    installation_id: "4b8c8129-1e90-4107-b218-6f63042bf393",
+    session_id: staleThread,
+    thread_id: staleThread,
+    agent_name: "/subagent",
+    turn_id: staleTurn,
+    window_id: `${staleThread}:2`,
+    window_number: 2,
+    context_window_id: "01a13446-9da7-7c53-aec7-69ca00e22f71",
+    request_kind: "turn",
+    history_initialization: "warm_fork",
+    forked_from_thread_id: staleSession,
+    forked_from_ordinal_exclusive: 361,
+    root_turn_id: staleTurn,
+    thread_source: "thread_description",
+    turn_trigger: "thread_description",
+    sandbox: "windows_elevated",
+    sandbox_mode: "read-only",
+    workspaces: bigWorkspaces,
+    turn_started_at_unix_ms: 1700000000000,
+    analytics_enabled: true,
+    model: "gpt-6-luna",
+    reasoning_effort: "low",
+  });
+  assert.ok(rawTurnMetadata.length > 2048, "Test fixture raw metadata must exceed 2048 bytes before workspace stripping");
+
+  await writeFile(join(dir, "client-shapes.json"), JSON.stringify({
+    codex: {
+      Originator: ["Codex Desktop"],
+      "User-Agent": ["Codex Desktop/0.179.0-alpha.5.1 (Windows 10.0.26300; x86_64) unknown (Codex Desktop; 26.1215.41732)"],
+      "Session-Id": [staleSession],
+      Session_id: ["a88a0831-e991-4c1e-987f-025a43dc7531"],
+      "Thread-Id": [staleThread],
+      "X-Client-Request-Id": [staleThread],
+      "X-Codex-Window-Id": [`${staleThread}:0`],
+      "X-Codex-Beta-Features": ["remote_compaction_v2"],
+      "X-Codex-Exclude": ["tools,usage.attribution"],
+      "X-Codex-Exclude-Stream-Fields": ["delta.sequence_number,reasoning.added.encrypted_content"],
+      "X-Codex-Turn-Metadata": [rawTurnMetadata],
+      "X-Codex-Parent-Thread-Id": [staleSession],
+      "X-Codex-Guardian": ["true"],
+      "X-Codex-Image-Turn-Id": [staleTurn],
+      "X-Codex-Routing-Hint": ["cheap"],
+      "X-Codex-Turn-State": ["opaque"],
+      "X-Openai-Subagent": ["worker"],
+      "X-Openai-Model": ["gpt-6-luna"],
+      "Openai-Model": ["thread_title"],
+      "X-Openai-Account-Routing-Override": ["other"],
+      "X-Idempotency-Key": ["idem-1"],
+      "Chatgpt-Account-Id": ["acct-secret"],
+      "Openai-Organization": ["org-secret"],
+      Accept: ["application/json"],
+      "Accept-Encoding": ["zstd"],
+      "X-Affinity": ["sticky-1"],
+      "X-Codex-Safety-Buffering-Enabled": ["true"],
+    },
+    "claude-code": {
+      "Anthropic-Version": ["2023-06-01"],
+      "User-Agent": ["claude-cli/2.1.337 (external, cli)"],
+      "X-App": ["cli"],
+      "X-Claude-Code-Session-Id": ["stale-cc-session"],
+      "X-Claude-Code-Request-Class": ["subagent"],
+      "X-Claude-Code-Agent-Id": ["agent-123"],
+      "X-Claude-Code-Parent-Agent-Id": ["agent-root"],
+      "X-Claude-Code-Tool": ["image_gen"],
+    },
+  }));
+
+  const uuidV7Re = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const first = await resolveClientIdentityHeaders("codex", { configDir: dir, session: "bench-sess-1" });
+  const second = await resolveClientIdentityHeaders("codex", { configDir: dir, session: "bench-sess-2" });
+
+  assert.equal(first.originator, "Codex Desktop");
+  assert.match(first["user-agent"], /^Codex Desktop\/0\.179\.0/);
+  assert.equal(first["x-codex-beta-features"], "remote_compaction_v2");
+  assert.equal(first["x-codex-exclude"], "tools,usage.attribution");
+  assert.equal(first["x-codex-exclude-stream-fields"], "delta.sequence_number,reasoning.added.encrypted_content");
+  assert.equal(first.session_id, "bench-sess-1");
+  assert.equal(first["session-id"], "bench-sess-1");
+  assert.equal(first["thread-id"], "bench-sess-1");
+  assert.equal(first["x-codex-window-id"], "bench-sess-1:0");
+  assert.match(first["x-client-request-id"], uuidV7Re);
+  assert.notEqual(first["x-client-request-id"], staleThread);
+  assert.notEqual(first["x-client-request-id"], second["x-client-request-id"]);
+
+  for (const blocked of [
+    "x-codex-parent-thread-id",
+    "x-codex-guardian",
+    "x-codex-image-turn-id",
+    "x-codex-routing-hint",
+    "x-codex-turn-state",
+    "x-openai-subagent",
+    "x-openai-model",
+    "openai-model",
+    "x-openai-account-routing-override",
+    "x-idempotency-key",
+    "chatgpt-account-id",
+    "openai-organization",
+    "accept",
+    "accept-encoding",
+    "x-affinity",
+    "x-codex-safety-buffering-enabled",
+  ]) {
+    assert.equal(first[blocked], undefined, `Blocked header ${blocked} must be stripped`);
+  }
+
+  assert.ok(first["x-codex-turn-metadata"], "Sanitized x-codex-turn-metadata should be retained after workspace removal");
+  const meta = JSON.parse(first["x-codex-turn-metadata"]);
+  assert.equal(meta.installation_id, "4b8c8129-1e90-4107-b218-6f63042bf393");
+  assert.equal(meta.session_id, "bench-sess-1");
+  assert.equal(meta.thread_id, "bench-sess-1");
+  assert.equal(meta.window_id, "bench-sess-1:0");
+  assert.equal(meta.window_number, 0);
+  assert.equal(meta.request_kind, "turn");
+  assert.equal(meta.history_initialization, "new");
+  assert.equal(meta.agent_name, "/root");
+  assert.match(meta.turn_id, uuidV7Re);
+  assert.notEqual(meta.turn_id, staleTurn);
+  assert.equal(meta.root_turn_id, meta.turn_id);
+  assert.match(meta.context_window_id, uuidV7Re);
+  assert.ok(meta.turn_started_at_unix_ms > 1700000000000);
+  for (const forbidden of [
+    "thread_source",
+    "turn_trigger",
+    "workspaces",
+    "forked_from_thread_id",
+    "forked_from_ordinal_exclusive",
+    "model",
+    "reasoning_effort",
+  ]) {
+    assert.equal(Object.hasOwn(meta, forbidden), false, `Metadata field ${forbidden} must be omitted`);
+  }
+
+  const claude = await resolveClientIdentityHeaders("claude-code", { configDir: dir, session: "cc-bench-1" });
+  assert.equal(claude["x-claude-code-session-id"], "cc-bench-1");
+  assert.equal(claude["x-claude-code-request-class"], "main");
+  assert.equal(claude["x-claude-code-agent-id"], undefined);
+  assert.equal(claude["x-claude-code-parent-agent-id"], undefined);
+  assert.equal(claude["x-claude-code-tool"], undefined);
+
+  // Malformed X-Codex-Turn-Metadata must be dropped without breaking core identity headers.
+  const badDir = await temporary(t);
+  await writeFile(join(badDir, "client-shapes.json"), JSON.stringify({
+    codex: {
+      Originator: ["Codex Desktop"],
+      "User-Agent": ["Codex Desktop/0.179.0"],
+      "X-Codex-Turn-Metadata": ["not-json"],
+    },
+  }));
+  const badMeta = await resolveClientIdentityHeaders("codex", { configDir: badDir, session: "bench-bad-meta" });
+  assert.equal(badMeta.originator, "Codex Desktop");
+  assert.equal(badMeta["user-agent"], "Codex Desktop/0.179.0");
+  assert.equal(badMeta["x-codex-turn-metadata"], undefined);
+});

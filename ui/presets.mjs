@@ -23,7 +23,7 @@ export function createPresetManager({ document, $, settingsUI, openDrawer, close
       const input = node('input'); input.type = 'number'; input.min = '0'; input.step = timeout ? '0.001' : '1'; if (timeout) input.max = '2147483.647';
       const row = node('div', undefined, 'phase-preset-number'); field(row, label, input, accessible); row.append(node('p', `单位：${unit}；0 = 不设${timeout ? '超时' : label.includes('输出') ? '输出上限' : '并行上限'}`, 'help')); parameters.append(row); fields.push(input); return input;
     };
-    const timeout = numberField('生成超时', '方案生成超时', '秒', true), tokens = numberField('输出上限', '方案输出上限', 'Token'), concurrency = numberField('每批并行数', '方案每批并行数', '个');
+    const timeout = numberField('生成超时', '方案生成超时', '秒', true), tokens = numberField('输出上限', '方案输出上限', 'Token'), concurrency = numberField('单站点并行数', '方案单站点并行数', '个');
     let prompt, promptTemplate, api, tier, strict, identity;
     if (kind === 'pelican') {
       promptTemplate = node('select');
@@ -80,7 +80,7 @@ export function createPresetManager({ document, $, settingsUI, openDrawer, close
       catch (error) { timeout.setAttribute('aria-invalid', 'true'); throw error; }
       const effortByModel = {};
       for (const row of effortRows) { if (!row.model.value || Object.hasOwn(effortByModel, row.model.value)) throw new Error('思考档位需选择模型，同一模型只能设置一次'); effortByModel[row.model.value] = row.effort.value; }
-      return normalizeParameters(kind, { timeoutMs: milliseconds, maxTokens: numeric(tokens, '输出上限'), concurrency: numeric(concurrency, '每批并行数'),
+      return normalizeParameters(kind, { timeoutMs: milliseconds, maxTokens: numeric(tokens, '输出上限'), concurrency: numeric(concurrency, '单站点并行数'),
         ...(prompt ? { prompt: prompt.value } : {}), ...(api ? { api: api.value, ...(tier ? { serviceTier: tier.value, strict: strict.checked } : {}) } : {}),
         ...(identity?.value && identity.value !== 'default' ? { clientIdentity: identity.value } : {}),
         ...(hasEffortMap || effortRows.length ? { effortByModel } : {}) }, { defaultPrompt: defaultPrompt() });

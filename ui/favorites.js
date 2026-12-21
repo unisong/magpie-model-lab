@@ -27,8 +27,13 @@ globalThis.createFavoritesUI = function ({ $, node, text, button, iconButton, ap
     const heading = node('h3', 'detail-name phase-target-title', titleOf(favorite));
     heading.title = `${titleOf(favorite)}\n${favorite.modelId}`; return heading;
   };
-  const verdictOf = run => run.status === "completed" ? run.candy?.verdict || "review" : "incomplete";
-  const verdictLabel = run => active(run) ? run.status === "running" ? "生成中" : "排队中" : ({ match: "答案 21", mismatch: `答案 ${run.candy?.answer}`, review: "待复核", incomplete: ({ error: "请求失败", cancelled: "已取消", interrupted: "已中断", truncated: "已截断" })[run.status] || "未完成" })[verdictOf(run)];
+  const candyInfo = run => run.grade || run.candy || null;
+  const verdictOf = run => run.status === "completed" ? candyInfo(run)?.verdict || "review" : "incomplete";
+  const verdictLabel = run => {
+    if (active(run)) return run.status === "running" ? "生成中" : "排队中";
+    const info = candyInfo(run), ans = info?.answer ?? info?.expected;
+    return ({ match: ans != null ? `答案 ${ans}` : "答案匹配", mismatch: ans != null ? `答案 ${ans}` : "答案不匹配", review: "待复核", incomplete: ({ error: "请求失败", cancelled: "已取消", interrupted: "已中断", truncated: "已截断" })[run.status] || "未完成" })[verdictOf(run)];
+  };
   const fpPrediction = run => run?.fingerprint?.prediction || run?.analysis?.results?.[0]?.display_name || run?.analysis?.results?.[0]?.model || "";
   const fpMismatch = run => Boolean(run?.fingerprint?.mismatch || run?.routing?.verification === "mismatch");
   function primaryFpCandidate(records) {
@@ -718,7 +723,11 @@ globalThis.createFavoritesUI = function ({ $, node, text, button, iconButton, ap
     },
     async addSelected(picks, settings) {
       if (!supported) throw new Error("重新开启插件以加载自动测试功能");
-      for (const pick of picks) { const [modelId, effort] = Array.isArray(pick) ? pick : [pick.modelId, pick.effort]; await post("api/favorites/save", { modelId, effort, ...settings, ...(Array.isArray(pick) ? {} : { account: pick.account }) }); }
+      for (const pick of picks) {
+        const [modelId, effort] = Array.isArray(pick) ? pick : [pick.modelId, pick.effort];
+        const resolved = typeof settings === "function" ? settings(modelId, pick) : settings;
+        await post("api/favorites/save", { modelId, effort, ...resolved, ...(Array.isArray(pick) ? {} : { account: pick.account }) });
+      }
       await refresh();
     },
   };
