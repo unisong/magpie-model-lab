@@ -5,6 +5,8 @@
 .selected-identity-row { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; margin-top: 2px; }
 .selected-identity-label { color: var(--muted); font-size: var(--text-small); flex: none; }
 .selected-row .selected-identity-select { grid-column: auto; grid-row: auto; flex: 1; min-width: 0; height: 24px; padding: 1px 4px; font-size: var(--text-small); }
+.storage-retention { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: var(--text-small); padding: 2px 6px; min-height: 26px; white-space: nowrap; }
+.storage-retention .icon { width: 13px; height: 13px; }
 .batch-compare-trigger { flex: none; padding: 4px 6px; min-height: 28px; font-size: 11px; color: var(--accent); white-space: nowrap; }
 .batch-compare-trigger[data-tone="warning"] { color: var(--warning); }
 .batch-compare { display: grid; gap: 10px; min-width: 0; }

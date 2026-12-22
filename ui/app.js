@@ -5,7 +5,7 @@ import { createBatchCompare } from './batch-compare.mjs';
 import { openRetestDrawer } from './retest.mjs';
 import { failureInfo, requestDiagnosticReport } from '../lib/diagnostics.mjs';
 import { API_LABELS, resolveApi, apiSelectionText } from '../lib/api-protocol.mjs';
-import { CLIENT_IDENTITIES, CLIENT_IDENTITY_CHOICES, clientIdentityHelp, clientIdentityLabel, normalizeClientIdentity, readClientIdentity } from '../lib/client-identity.mjs';
+import { CLIENT_IDENTITIES, CLIENT_IDENTITY_CHOICES, clientIdentityHelp, clientIdentityLabel, normalizeClientIdentity, readClientIdentity, isClaudeSeriesModel, autoClientIdentityForModel } from '../lib/client-identity.mjs';
 import { THEME_MODES, THEME_MODE_CHOICES, nextThemeMode, resolveEffectiveDark, themeButtonLabel } from '../lib/theme.mjs';
 import { PROMPT_TEMPLATES, findPromptTemplate, matchPromptTemplate } from '../lib/prompt-templates.mjs';
 import { createResultInsights } from './result-insights.mjs';
@@ -26,7 +26,9 @@ import { createChangelog } from './changelog.mjs';
   "use strict";
   const $ = (id) => document.getElementById(id);
   const token = document.querySelector('meta[name="pelican-token"]')?.content || "";
-  const models = new Map(), selected = new Map(), selectedAccounts = new Map(), runs = new Map(), cards = new Map();
+  const models = new Map(), selected = new Map(), selectedAccounts = new Map(), selectedIdentities = new Map(), runs = new Map(), cards = new Map();
+  const applyAutoIdentityOnSelect = model => { if (model?.id) selectedIdentities.set(model.id, { value: autoClientIdentityForModel(model), manual: false }); };
+  const selectedIdentityValue = modelId => selectedIdentities.has(modelId) ? selectedIdentities.get(modelId).value : autoClientIdentityForModel(models.get(modelId));
   const removed = new Set(), deleting = new Set(), historyItems = new Map(), pendingRenders = new Set(), previewCards = new WeakMap();
   const removedRunLimit = 256;
   const historyDays = new Map(), runningItems = new Map();
@@ -291,24 +293,32 @@ import { createChangelog } from './changelog.mjs';
       providerClientIdentities = { ...(value.clientIdentityByProvider || {}) };
       if ($("selected-models")) {
         for (const control of $("selected-models").querySelectorAll(".selected-identity-select")) {
+          if (control.dataset.modelId && selectedIdentities.has(control.dataset.modelId)) continue;
           const provider = control.dataset.provider || "";
           control.value = Object.hasOwn(providerClientIdentities, provider) ? providerClientIdentities[provider] : "";
         }
       }
     }
     syncLabToolsSettings();
-    $("history-retention").disabled = !value.capabilities.retention || cleanupPaused;
+    const retentionDisabled = !value.capabilities.retention || cleanupPaused;
+    $("history-retention").disabled = retentionDisabled;
+    if ($("storage-retention")) $("storage-retention").disabled = retentionDisabled;
     $("preset-controls").hidden = $("manage-presets").hidden = !value.capabilities.presets;
     renderPresetCatalog();
     resultDetail?.progressView?.update();
     updateParameterRecovery?.();
     if (value.capabilities.retention) retentionNote(value.retention.days);
+    if (localSettingsPanel?.expireNow) localSettingsPanel.expireNow.disabled = value.retention.days === null || cleanupPaused;
     if (localSettingsPanel && value.state === "saved" && localSettingsPanel.preview && value.retention.days === localSettingsPanel.days()) {
       localRetentionDraft = null; localSettingsPanel.preview = null; text(localSettingsPanel.status, "保留策略已保存，下一清理周期按实时截止时间执行。"); localSettingsPanel.save.disabled = true;
     }
   }, timers: { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) } });
 
-  function retentionNote(days) { text($("retention-note"), cleanupPaused ? "清理已暂停" : days === null ? "永久保留" : `保留 ${days === undefined ? 7 : days} 天`); }
+  function retentionNote(days) {
+    const label = cleanupPaused ? "清理已暂停" : days === null ? "永久保留" : `保留 ${days === undefined ? 7 : days} 天`;
+    text($("retention-note"), label);
+    if ($("storage-retention-note")) text($("storage-retention-note"), label);
+  }
   function applyAnnotation(value, updateHistory = true) {
     if (!value || !Number.isSafeInteger(value.revision) || value.revision < 0 || !value.runId || removed.has(value.runId)) return;
     annotationRevision = Math.max(annotationRevision, value.revision);
@@ -328,7 +338,8 @@ import { createChangelog } from './changelog.mjs';
   function openLocalSettings() {
     const content = favoritesUI.openDrawer("本地设置", $("local-settings"), "compact", () => { localSettingsPanel = null; updateParameterRecovery = null; updateLocalThemeSelect = null; });
     content.classList.add("phase-tool-content");
-    content.append(node("p", "help", "历史保留时间可在“历史记录”页设置。"));
+    const canRetention = settingsUI.snapshot().capabilities.retention && !cleanupPaused;
+    if (!canRetention) content.append(node("p", "help", "历史保留时间可在“历史记录”页设置。"));
     const runtime = node("div", "phase-local-runtime");
     {
       const group = node("section", "phase-tool-section"), body = node("div", "phase-form-body"), row = node("label", "editor-field"), select = node("select"), feedback = node("p", "help");
@@ -375,22 +386,22 @@ import { createChangelog } from './changelog.mjs';
       retry.hidden = conflict || Boolean(snapshot.recoveryError); local.hidden = server.hidden = !conflict;
       actions.hidden = Boolean(snapshot.recoveryError);
     };
-    updateParameterRecovery(); labTools.appendLocal(content, { runtime });
+    updateParameterRecovery(); labTools.appendLocal(content, { runtime, ...(canRetention ? { retention: panel => appendRetentionSettings(panel) } : {}) });
     $("drawer-footer").append(button("关闭", () => favoritesUI.closeDrawer()));
   }
-  function openHistoryRetention() {
+  function openHistoryRetention(opener = $("history-retention")) {
     if ($("history-retention").disabled) return;
-    const content = favoritesUI.openDrawer("历史保留", $("history-retention"), "compact", () => { localSettingsPanel = null; });
+    const content = favoritesUI.openDrawer("历史保留", opener || $("history-retention"), "compact", () => { localSettingsPanel = null; });
     content.classList.add("phase-tool-content");
-    content.append(node("p", "help", "设置历史记录保存多久。重要记录可以在详情中单独保护，清理时会保留。"));
+    content.append(node("p", "help", "设置历史记录与磁盘结果文件保存多久。重要记录可在详情中单独保护，自动清理时会跳过。"));
     appendRetentionSettings(content); $("drawer-footer").append(button("关闭", () => favoritesUI.closeDrawer()));
   }
   function appendRetentionSettings(content) {
     const settings = settingsUI.snapshot(), group = node("section", "phase-tool-section"), body = node("div", "phase-form-body"), select = node("select"), custom = node("input"), status = node("p", "help");
     group.append(node("h3", "", "保留时间"), body); select.setAttribute("aria-label", "保留策略");
-    for (const [value, label] of [["7", "7 天"], ["30", "30 天"], ["90", "90 天"], ["custom", "自定义天数"], ["permanent", "永久保留"]]) { const option = node("option", "", label); option.value = value; select.append(option); }
+    for (const [value, label] of [["3", "3 天"], ["7", "7 天（默认）"], ["14", "14 天"], ["30", "30 天"], ["90", "90 天"], ["custom", "自定义天数"], ["permanent", "永久保留"]]) { const option = node("option", "", label); option.value = value; select.append(option); }
     const saved = settings.retention.days;
-    select.value = localRetentionDraft?.selection || (saved === null ? "permanent" : [7, 30, 90].includes(saved) ? String(saved) : "custom");
+    select.value = localRetentionDraft?.selection || (saved === null ? "permanent" : [3, 7, 14, 30, 90].includes(saved) ? String(saved) : "custom");
     custom.type = "number"; custom.min = "1"; custom.max = "36500"; custom.step = "1"; custom.value = localRetentionDraft?.custom || String(saved ?? 30); custom.setAttribute("aria-label", "自定义保留天数");
     const selectionRow = node("label", "editor-field"); selectionRow.append(node("span", "help", "保留策略"), select);
     const customRow = node("label", "editor-field"); customRow.append(node("span", "help", "自定义天数 · 1–36500"), custom); customRow.hidden = select.value !== "custom";
@@ -421,16 +432,49 @@ import { createChangelog } from './changelog.mjs';
       panel.save.disabled = preview.disabled = true;
       try {
         const result = await settingsUI.savePatch({ retention: { days } }, { previewToken: shorter ? selectedPreview.previewToken : undefined });
-        if (localSettingsPanel === panel) text(status, result.state === "saved" ? "保留策略已保存，下一清理周期生效。" : result.message || "保存尚未确认，请查看参数保存状态。");
+        if (localSettingsPanel === panel) {
+          panel.expireNow.disabled = settingsUI.snapshot().retention.days === null || cleanupPaused;
+          text(status, result.state === "saved" ? "保留策略已保存，下一清理周期生效；也可点击“立即清理到期记录”。" : result.message || "保存尚未确认，请查看参数保存状态。");
+        }
       } finally { preview.disabled = false; }
     }, "primary"); panel.save.disabled = true;
+    panel.expireNow = button("立即清理到期记录", async () => {
+      const curDays = settingsUI.snapshot().retention.days;
+      if (panel.expireNow.disabled || curDays === null || cleanupPaused) return;
+      panel.expireNow.disabled = true; text(status, "正在检查到期记录…");
+      try {
+        const check = await settingsUI.read("api/retention/preview", { method: "POST", body: JSON.stringify({ days: curDays }) });
+        if (localSettingsPanel !== panel) return;
+        if (!check.candidateCount) {
+          text(status, `当前没有超过已保存保留期限（${curDays} 天）的到期记录。`);
+          return;
+        }
+        if (!await confirmAction("立即清理到期记录", `将立即删除超过当前已保存保留期限（${curDays} 天）的 ${check.candidateCount} 条记录及结果文件（受保护记录与未完成任务会保留）。`, "立即清理")) {
+          if (localSettingsPanel === panel) text(status, "已取消立即清理。");
+          return;
+        }
+        if (localSettingsPanel !== panel) return;
+        text(status, "正在清理到期记录和文件…");
+        const outcome = await api("api/retention/expire", { method: "POST", body: "{}" });
+        if (outcome.removed?.length) removeRuns(outcome.removed);
+        if (localSettingsPanel === panel) {
+          text(status, `已立即清理 ${outcome.removed?.length || 0} 条到期记录及结果文件${outcome.skippedProtected ? `，保留 ${outcome.skippedProtected} 条受保护记录` : ""}${outcome.skippedActive ? `，保留 ${outcome.skippedActive} 个未完成任务` : ""}${outcome.errors?.length ? `；${outcome.errors.length} 条失败：${outcome.errors[0].error}` : ""}。`);
+        }
+      } catch (err) {
+        if (localSettingsPanel === panel) text(status, err.message);
+      } finally {
+        if (localSettingsPanel === panel) panel.expireNow.disabled = settingsUI.snapshot().retention.days === null || cleanupPaused;
+      }
+    });
+    panel.expireNow.disabled = saved === null || cleanupPaused;
     const edited = () => { localRetentionDraft = { selection: select.value, custom: custom.value }; customRow.hidden = select.value !== "custom"; panel.preview = null; panel.save.disabled = true; text(status, "请预览影响后保存保留策略。"); };
     select.addEventListener("change", edited); custom.addEventListener("input", edited);
-    const actions = node("div", "phase-settings-actions"); actions.append(preview, panel.save);
-    body.append(selectionRow, customRow, node("p", "help", "按完成时间计算保留期限，启动时及每小时清理到期记录。永久保留仍可手动清理；受保护记录始终跳过。"), actions, status); content.append(group);
+    const actions = node("div", "phase-settings-actions"); actions.append(preview, panel.save, panel.expireNow);
+    body.append(selectionRow, customRow, node("p", "help", "默认保留 7 天（一周）。按完成时间计算，插件启动时及每小时自动清除到期记录及磁盘结果文件；也可点击“立即清理到期记录”手动执行。永久保留仍可手动清理，受保护记录始终跳过。"), actions, status); content.append(group);
   }
   $("local-settings").addEventListener("click", openLocalSettings);
-  $("history-retention").addEventListener("click", openHistoryRetention);
+  $("history-retention").addEventListener("click", () => openHistoryRetention($("history-retention")));
+  $("storage-retention")?.addEventListener("click", () => openHistoryRetention($("storage-retention")));
   $("settings-retry").addEventListener("click", () => settingsUI.snapshot().state === "conflict" ? openLocalSettings() : settingsUI.retry());
   function renderPresetCatalog() {
     const snapshot = settingsUI.snapshot(), currentKind = settingsKind(executionView);
@@ -487,7 +531,7 @@ import { createChangelog } from './changelog.mjs';
       const label = node("label", "model-option");
       const input = document.createElement("input"); input.type = "checkbox"; input.value = model.id; input.checked = selected.has(model.id);
       input.addEventListener("change", () => {
-        if (input.checked) selected.set(model.id, settingsUI.snapshot().capabilities.memory ? rememberedEfforts[settingsKind(executionView)]?.[model.id] || "" : ""); else { selected.delete(model.id); selectedAccounts.delete(model.id); accountTargets.remove(model.id); }
+        if (input.checked) { selected.set(model.id, settingsUI.snapshot().capabilities.memory ? rememberedEfforts[settingsKind(executionView)]?.[model.id] || "" : ""); applyAutoIdentityOnSelect(model); } else { selected.delete(model.id); selectedAccounts.delete(model.id); selectedIdentities.delete(model.id); accountTargets.remove(model.id); }
         error(""); renderSelected();
       });
       input.setAttribute("aria-label", `${modelLabel(model, true)} (${model.id})`); label.title = model.id;
@@ -516,7 +560,7 @@ import { createChangelog } from './changelog.mjs';
       select.value = effort; select.addEventListener("change", () => { selected.set(id, select.value); rememberedEfforts[settingsKind(executionView)][id] = select.value; settingsUI.changed(); });
       const remove = iconButton("close", `移除 ${id}`, () => {
         const position = [...selected.keys()].indexOf(id);
-        selected.delete(id); selectedAccounts.delete(id); accountTargets.remove(id); renderSelected(); renderModels();
+        selected.delete(id); selectedAccounts.delete(id); selectedIdentities.delete(id); accountTargets.remove(id); renderSelected(); renderModels();
         const remaining = [...container.querySelectorAll('.icon-button')];
         (remaining[Math.min(position, remaining.length - 1)] || $('model-search')).focus({ preventScroll: true });
       });
@@ -544,20 +588,19 @@ import { createChangelog } from './changelog.mjs';
         const idSelect = document.createElement("select");
         idSelect.className = "selected-identity-select";
         idSelect.dataset.provider = model.provider;
+        idSelect.dataset.modelId = id;
         idSelect.setAttribute("aria-label", `${model.providerName || model.provider} 的客户端身份`);
-        idSelect.title = "按供应商单独覆盖客户端身份，选择“沿用全局”则使用下方测试设置的客户端身份";
-        for (const [val, txt] of [["", "沿用全局"], ...CLIENT_IDENTITY_CHOICES]) {
+        idSelect.title = "Claude 系模型自动切换为 Claude Code，其他模型默认跟随全局；也可手动覆盖当前模型的客户端身份";
+        for (const [val, txt] of [["", "跟随全局"], ...CLIENT_IDENTITY_CHOICES]) {
           const opt = node("option", "", txt); opt.value = val; idSelect.append(opt);
         }
-        idSelect.value = Object.hasOwn(providerClientIdentities, model.provider) ? providerClientIdentities[model.provider] : "";
+        idSelect.value = selectedIdentityValue(id);
         idSelect.addEventListener("change", () => {
           const nextVal = idSelect.value;
+          selectedIdentities.set(id, { value: nextVal, manual: true });
           const nextMap = { ...providerClientIdentities };
           if (!nextVal) delete nextMap[model.provider]; else nextMap[model.provider] = nextVal;
           providerClientIdentities = nextMap;
-          for (const other of container.querySelectorAll(".selected-identity-select")) {
-            if (other !== idSelect && other.dataset.provider === model.provider) other.value = nextVal;
-          }
           if (settingsUI.snapshot().capabilities.memory && !settingsUI.snapshot().recoveryError) {
             settingsUI.savePatch({ clientIdentityByProvider: nextMap }).catch(err => notice(err.message));
           }
@@ -581,7 +624,7 @@ import { createChangelog } from './changelog.mjs';
     models.clear(); for (const model of list) models.set(model.id, model);
     for (const [id, effort] of selected) {
       const model = models.get(id);
-      if (!model) { selected.delete(id); selectedAccounts.delete(id); accountTargets.remove(id); } else if (effort && !model.efforts.includes(effort) && (!settingsUI.snapshot().capabilities.memory || rememberedEfforts[settingsKind(executionView)]?.[id] !== effort)) selected.set(id, "");
+      if (!model) { selected.delete(id); selectedAccounts.delete(id); selectedIdentities.delete(id); accountTargets.remove(id); } else if (effort && !model.efforts.includes(effort) && (!settingsUI.snapshot().capabilities.memory || rememberedEfforts[settingsKind(executionView)]?.[id] !== effort)) selected.set(id, "");
     }
     const providers = new Map();
     for (const model of models.values()) {
@@ -1888,7 +1931,7 @@ import { createChangelog } from './changelog.mjs';
     }
     return ids.map(id => cards.get(`favorites:${id}`)).filter(Boolean);
   }
-  const favoritesUI = createFavoritesUI({ $, node, text, button, iconButton, api, models, runs, modelLabel, active, makeUsage, renderUsage, mount: mountFavoriteRuns, openResultDetail, confirmAction, isVisible: () => activeView === "favorites", initialKind: query.get("automatic"), rememberView, accountLabel: targetLabel, parseTimeoutSeconds: generationTimeoutFromSeconds, API_LABELS, resolveApi, apiSelectionText, CLIENT_IDENTITY_CHOICES, PROMPT_TEMPLATES, defaultPrompt: () => defaults,
+  const favoritesUI = createFavoritesUI({ $, node, text, button, iconButton, api, models, runs, modelLabel, active, makeUsage, renderUsage, mount: mountFavoriteRuns, openResultDetail, confirmAction, isVisible: () => activeView === "favorites", initialKind: query.get("automatic"), rememberView, accountLabel: targetLabel, parseTimeoutSeconds: generationTimeoutFromSeconds, API_LABELS, resolveApi, apiSelectionText, CLIENT_IDENTITY_CHOICES, autoClientIdentityForModel, PROMPT_TEMPLATES, defaultPrompt: () => defaults,
     onAccountTarget: async (favorite, origin) => { const model = models.get(favorite.modelId); if (!model) return notice('原模型当前不可用，请刷新目录'); return accountTargets.open(model, origin, { initial: [{ mode: 'auto' }], onApply: async accounts => {
       const existing = await api('api/favorites'), targets = accounts.map(account => normalizeTarget({ modelId: favorite.modelId, account }));
       if (targets.some(target => existing.favorites.some(item => item.targetKey === target.targetKey))) throw new Error('所选账号目标已在收藏中，请选择新的账号目标');
@@ -1921,7 +1964,7 @@ import { createChangelog } from './changelog.mjs';
   setView("current");
   $("clear-selection").addEventListener("click", () => {
     if (!selected.size) return;
-    selected.clear(); selectedAccounts.clear(); accountTargets.clear(); error(""); renderSelected(); renderModels(); $("model-search").focus();
+    selected.clear(); selectedAccounts.clear(); selectedIdentities.clear(); accountTargets.clear(); error(""); renderSelected(); renderModels(); $("model-search").focus();
   });
   $("select-visible-models")?.addEventListener("click", () => {
     const matches = currentVisibleModels();
@@ -1931,9 +1974,10 @@ import { createChangelog } from './changelog.mjs';
     const hasMemory = settingsUI.snapshot().capabilities.memory;
     for (const model of matches) {
       if (allSelected) {
-        selected.delete(model.id); selectedAccounts.delete(model.id); accountTargets.remove(model.id);
+        selected.delete(model.id); selectedAccounts.delete(model.id); selectedIdentities.delete(model.id); accountTargets.remove(model.id);
       } else if (!selected.has(model.id)) {
         selected.set(model.id, hasMemory ? rememberedEfforts[currentKind]?.[model.id] || "" : "");
+        applyAutoIdentityOnSelect(model);
       }
     }
     error(""); renderSelected(); renderModels();
@@ -1948,8 +1992,8 @@ import { createChangelog } from './changelog.mjs';
     try {
       const globalIdentity = normalizeClientIdentity($("client-identity").value);
       const identityFor = modelId => {
-        const provider = models.get(modelId)?.provider || (typeof modelId === "string" ? modelId.split("/")[0] : "");
-        return provider && Object.hasOwn(providerClientIdentities, provider) ? normalizeClientIdentity(providerClientIdentities[provider]) : globalIdentity;
+        const chosen = selectedIdentityValue(modelId);
+        return chosen ? normalizeClientIdentity(chosen) : globalIdentity;
       };
       await favoritesUI.addSelected(accountTargets.supported ? accountTargets.targets(selected, executionView === 'fingerprint' && $('fp-pin').checked ? selectedAccounts : null) : [...selected], modelId => {
         const clientIdentity = identityFor(modelId);
@@ -2216,8 +2260,8 @@ import { createChangelog } from './changelog.mjs';
       const { effortByModel, ...captured } = parameters, experiment = experimentControls.capture();
       const candySuite = mode === "candy" ? selectedCandySuite() : null;
       const providerIdentityFor = modelId => {
-        const provider = models.get(modelId)?.provider || (typeof modelId === "string" ? modelId.split("/")[0] : "");
-        return provider && Object.hasOwn(providerClientIdentities, provider) ? { clientIdentity: providerClientIdentities[provider] } : {};
+        const chosen = selectedIdentityValue(modelId);
+        return chosen ? { clientIdentity: chosen } : {};
       };
       const targets = accountTargets.targets(selected, mode === 'fingerprint' && $('fp-pin').checked ? selectedAccounts : null)
         .map(target => ({ ...target, ...providerIdentityFor(target.modelId) }));

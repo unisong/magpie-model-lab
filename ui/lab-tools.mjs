@@ -409,7 +409,7 @@ export function createLabTools({ document, $, api, settingsUI, openDrawer, close
     });
   }
 
-  function appendLocal(content, { runtime } = {}) {
+  function appendLocal(content, { runtime, retention } = {}) {
     const navigation = node('div', undefined, 'phase-tool-tabs'), forms = node('div', undefined, 'phase-local-panels'), entries = [];
     content.classList.add('phase-local-content');
     forms.setAttribute('role', 'region'); forms.setAttribute('aria-label', '设置内容'); forms.setAttribute('tabindex', '0');
@@ -429,6 +429,7 @@ export function createLabTools({ document, $, api, settingsUI, openDrawer, close
     if (runtime) add('runtime', '运行提醒', panel => panel.append(runtime));
     if (capabilities.queueAvailable) add('queue', '请求控制', queueSettings);
     if (settingsUI.snapshot().capabilities.usage) add('usage', '每日用量', usageSummary);
+    if (retention) add('retention', '历史保留', retention);
     if (capabilities.configAvailable) add('config', '配置迁移', configSettings);
     navigation.hidden = entries.length < 2; activate(0);
   }

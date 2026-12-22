@@ -1,6 +1,6 @@
 /* Shared favorites use the same saved runs and preview components as the test pages. */
 "use strict";
-globalThis.createFavoritesUI = function ({ $, node, text, button, iconButton, api, models, runs, modelLabel, active, makeUsage, renderUsage, mount, openResultDetail, confirmAction, isVisible, initialKind, rememberView, accountLabel = () => '', onAccountTarget, parseTimeoutSeconds, API_LABELS, resolveApi, apiSelectionText, CLIENT_IDENTITY_CHOICES = [['default', '默认'], ['codex', 'Codex'], ['claude-code', 'Claude Code']], PROMPT_TEMPLATES = [], defaultPrompt = () => '' }) {
+globalThis.createFavoritesUI = function ({ $, node, text, button, iconButton, api, models, runs, modelLabel, active, makeUsage, renderUsage, mount, openResultDetail, confirmAction, isVisible, initialKind, rememberView, accountLabel = () => '', onAccountTarget, parseTimeoutSeconds, API_LABELS, resolveApi, apiSelectionText, CLIENT_IDENTITY_CHOICES = [['default', '默认'], ['codex', 'Codex'], ['claude-code', 'Claude Code']], autoClientIdentityForModel = () => '', PROMPT_TEMPLATES = [], defaultPrompt = () => '' }) {
   const apiChoices = Object.entries(API_LABELS), identityChoices = CLIENT_IDENTITY_CHOICES;
   const tierChoices = [["default", "默认"], ["flex", "Flex"], ["fast", "Fast"], ["ultrafast", "Ultrafast"]];
   const labels = { candy: "糖果", fingerprint: "指纹", pelican: "动画" }, candyCards = new Map(), animationRows = new Map(), pendingActions = new WeakSet(), pendingPlans = new Set();
@@ -445,7 +445,7 @@ globalThis.createFavoritesUI = function ({ $, node, text, button, iconButton, ap
     const list = node("div", "editor-model-list"); let shown = 60;
     const save = action("添加模型", async version => {
       const ids = [...picked];
-      try { for (const modelId of ids) { await post("api/favorites/save", { modelId }); picked.delete(modelId); } }
+      try { for (const modelId of ids) { const autoIdentity = autoClientIdentityForModel?.(models.get(modelId)) || ""; await post("api/favorites/save", autoIdentity ? { modelId, clientIdentities: { pelican: autoIdentity, candy: autoIdentity }, fingerprint: { clientIdentity: autoIdentity } } : { modelId }); picked.delete(modelId); } }
       finally { await refresh(); if (version === drawerVersion) renderList(); }
       if (version === drawerVersion && !picked.size) closeDrawer(); render();
     }, "primary"); save.disabled = true;

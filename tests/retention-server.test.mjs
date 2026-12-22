@@ -49,3 +49,23 @@ test("broken settings or protection pause startup and manual cleanup while healt
     assert.equal(await readFile(path, "utf8"), "broken"); await f.close();
   }
 });
+
+test("POST /api/retention/expire immediately removes expired files while keeping protected and recent records", async t => {
+  const f = await fixture(t, 30), api = await f.start();
+  const preview = await (await api.post("api/retention/preview", { days: 7 })).json();
+  assert.equal(preview.candidateCount, 1);
+  assert.equal((await api.post("api/settings/save", { expectedRevision: 1, patch: { retention: { days: 7 } }, previewToken: preview.previewToken })).status, 200);
+  // Save itself still preserves files until explicit expire or next sweep
+  assert.ok(await readFile(join(f.dir, f.ids[0], "run.json")));
+  // Reject unknown fields on expire
+  assert.equal((await api.post("api/retention/expire", { extra: true })).status, 400);
+  // Trigger explicit immediate expiry
+  const res = await api.post("api/retention/expire", {});
+  assert.equal(res.status, 200);
+  const outcome = await res.json();
+  assert.deepEqual(outcome.removed, [f.ids[0]]);
+  assert.equal(outcome.skippedProtected, 1);
+  await assert.rejects(() => readFile(join(f.dir, f.ids[0], "run.json")));
+  assert.ok(await readFile(join(f.dir, f.ids[1], "run.json")), "protected record stays on disk");
+  assert.ok(await readFile(join(f.dir, f.ids[2], "run.json")), "recent record stays on disk");
+});

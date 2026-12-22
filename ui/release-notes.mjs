@@ -1,6 +1,18 @@
 export const releaseNotes = [
   {
-    version: '1.3.1', date: '2026-12-21',
+    version: '1.3.2', date: '2026-12-22',
+    url: 'https://github.com/unisong/magpie-model-lab/releases/tag/v1.3.2',
+    summary: '新增 Claude 系模型自动切换 Claude Code 身份与非 Claude 模型恢复「跟随全局」，强化历史与结果文件自动清理入口及一键即时清理，同时修复星驰等严格 Claude Code 中转站的 HTTP 403 客户端校验拦截。',
+    sections: [{ heading: '更新', items: [
+      'Claude 系模型自动切换客户端身份：勾选任一 Claude 系模型时，已选模型卡的「身份」自动切换为 Claude Code；切回 Codex / GPT / Gemini 等非 Claude 模型时自动恢复为「跟随全局」，且始终不改动下方全局客户端身份设置。同一供应商混选 Claude 与非 Claude 模型可在同批次内独立生效；仅按去除供应商前缀/后缀后的模型标识与短名识别，避免供应商名含 Claude 或 cc-format 误判；「加入自动测试」与「自动测试 → 添加模型」同步适配。',
+    ] }, { heading: '优化', items: [
+      '历史与结果文件自动清理入口及即时清理增强：在默认 7 天启动/每小时自动清理基础上，新增右上角「本地设置 → 历史保留」独立标签页与侧栏「高级设置 → 保存位置」旁保留期限快捷按钮；预设扩展为 3 天 / 7 天（默认）/ 14 天 / 30 天 / 90 天 / 自定义天数（1–36500 天）/ 永久保留；新增受口令保护的 POST /api/retention/expire 接口及「立即清理到期记录」按钮，支持预览并立即清理到期历史与磁盘结果文件，同时始终跳过受保护与运行中任务。',
+    ] }, { heading: '修复', items: [
+      'Claude Code 严格中转站 HTTP 403 兼容修复：内置 Claude Code 兜底 User-Agent 升级至 claude-cli/2.1.355 (external, cli)；生成链路选用 Claude Code 身份时按 messages / responses / chat_completions 协议幂等补齐 Claude Code 系统身份块，并在本地 client-shapes.json 的 claude-cli 版本过旧触发 403 客户端拦截时自动升级 UA 单次重试；模型指纹采样首次请求保持无系统提示词以零干扰正常概率校准，命中 403 客户端校验拦截时再自动携系统身份块与升级后的 UA 单次重试。',
+    ] }],
+  },
+  {
+    version: '1.3.1', date: '2026-12-21', publishedAt: '2026-12-21T09:26:46Z',
     url: 'https://github.com/unisong/magpie-model-lab/releases/tag/v1.3.1',
     summary: '重构多站点横向对比为按需展开的右侧抽屉并同步覆盖各测试页「历史批次 1–5」，升级历史记录中的自动指纹每日预览与全界面文案一致性，同时加固客户端身份请求头净化并修复瞬时重试统计、站点身份收藏与混合复测竞态。',
     sections: [{ heading: '优化', items: [

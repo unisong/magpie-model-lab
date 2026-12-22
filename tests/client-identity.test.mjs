@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { resolveClientIdentityHeaders } from "../lib/client-shapes.mjs";
-import { normalizeClientIdentity, readClientIdentity } from "../lib/client-identity.mjs";
+import { resolveClientIdentityHeaders, applyClaudeCodeBody, upgradeClaudeCodeUserAgent, isClaudeCodeClientRejection, CLAUDE_CODE_SYSTEM_TEXT } from "../lib/client-shapes.mjs";
+import { normalizeClientIdentity, readClientIdentity, isClaudeSeriesModel, autoClientIdentityForModel } from "../lib/client-identity.mjs";
 import { normalizeParameters } from "../lib/test-parameters.mjs";
-import { Gateway } from "../lib/gateway.mjs";
+import { Gateway, buildGenerationRequest } from "../lib/gateway.mjs";
 import { sampleFingerprint } from "../lib/fingerprint-sample.mjs";
 import { RunStore } from "../lib/store.mjs";
 import { Runner } from "../lib/runner.mjs";
@@ -155,7 +155,7 @@ test("runner, retest, comparison, favorites, and config-transfer preserve codex 
   }));
   const upstream = await fingerprintGateway(t, {
     handler: ({ payload, complete }) => {
-      const prompt = payload.messages?.[0]?.content || payload.input?.[0]?.content || "";
+      const prompt = payload.messages?.find(m => m.role === "user")?.content || payload.input?.[0]?.content || "";
       complete(prompt.includes("不放回") ? "最终答案：21" : FIXTURE_HTML);
     },
   });
@@ -306,10 +306,13 @@ test("claude-code clientIdentity works end-to-end across Gateway, sampleFingerpr
   await waitFor(() => runner.get(created.id).status === "completed");
   const finished = runner.get(created.id);
   assert.equal(finished.clientIdentity, "claude-code");
-  const genHeaders = upstream.seen.requests.at(-1).headers;
+  const genReq = upstream.seen.requests.at(-1);
+  const genHeaders = genReq.headers;
   assert.equal(genHeaders["user-agent"], claudeUA);
   assert.equal(genHeaders["x-app"], "cli");
   assert.equal(genHeaders.session_id, undefined);
+  assert.equal(genReq.payload.messages[0].role, "system");
+  assert.equal(genReq.payload.messages[0].content, CLAUDE_CODE_SYSTEM_TEXT);
 
   const catalogModel = (await runner.models()).find(m => m.id === "fixture/chat");
   assert.equal(originalConditions(finished, catalogModel).clientIdentity, "claude-code");
@@ -504,4 +507,215 @@ test("resolveClientIdentityHeaders sanitizes poisoned thread_description metadat
   assert.equal(badMeta.originator, "Codex Desktop");
   assert.equal(badMeta["user-agent"], "Codex Desktop/0.179.0");
   assert.equal(badMeta["x-codex-turn-metadata"], undefined);
+});
+
+test("applyClaudeCodeBody and upgradeClaudeCodeUserAgent satisfy strict Claude Code relay checks across all 3 APIs", async t => {
+  // Unit checks for applyClaudeCodeBody across messages, responses, chat_completions (idempotent & non-mutating)
+  const msgOrig = { model: "x/claude", max_tokens: 16, messages: [{ role: "user", content: "hi" }] };
+  const msgInjected = applyClaudeCodeBody("messages", msgOrig);
+  assert.equal(msgOrig.system, undefined, "must not mutate original body");
+  assert.deepEqual(msgInjected.system, [{ type: "text", text: CLAUDE_CODE_SYSTEM_TEXT }]);
+  assert.equal(applyClaudeCodeBody("messages", msgInjected), msgInjected, "idempotent when already present");
+
+  const msgWithStr = applyClaudeCodeBody("messages", { ...msgOrig, system: "Be concise." });
+  assert.deepEqual(msgWithStr.system, [{ type: "text", text: CLAUDE_CODE_SYSTEM_TEXT }, { type: "text", text: "Be concise." }]);
+
+  const respInjected = applyClaudeCodeBody("responses", { model: "x/claude", input: "hi" });
+  assert.equal(respInjected.instructions, CLAUDE_CODE_SYSTEM_TEXT);
+  assert.equal(applyClaudeCodeBody("responses", respInjected), respInjected);
+
+  const chatInjected = applyClaudeCodeBody("chat_completions", { model: "x/claude", messages: [{ role: "user", content: "hi" }] });
+  assert.deepEqual(chatInjected.messages[0], { role: "system", content: CLAUDE_CODE_SYSTEM_TEXT });
+  assert.equal(chatInjected.messages.length, 2);
+  assert.equal(applyClaudeCodeBody("chat_completions", chatInjected), chatInjected);
+
+  // Unit checks for upgradeClaudeCodeUserAgent and isClaudeCodeClientRejection
+  assert.equal(upgradeClaudeCodeUserAgent({ "user-agent": "claude-cli/1.0.0 (external, cli)" })["user-agent"], "claude-cli/2.1.355 (external, cli)");
+  assert.equal(upgradeClaudeCodeUserAgent({ "user-agent": "claude-cli/2.1.337 (external, cli)" })["user-agent"], "claude-cli/2.1.355 (external, cli)");
+  const newer = { "user-agent": "claude-cli/2.1.360 (external, cli)" };
+  assert.equal(upgradeClaudeCodeUserAgent(newer), newer, "must not downgrade newer claude-cli UA");
+  assert.equal(isClaudeCodeClientRejection(403, "本站 Claude 模型仅支持最新 Claude Code 客户端使用，请升级客户端至最新版本后重试"), true);
+  assert.equal(isClaudeCodeClientRejection(403, "Invalid API key"), false);
+  assert.equal(isClaudeCodeClientRejection(503, "client_not_allowed"), false);
+
+  // Integration: strict relay requiring BOTH modern claude-cli >= 2.1.350 AND Claude Code system block
+  const configDir = await temporary(t);
+  await writeFile(join(configDir, "client-shapes.json"), JSON.stringify({
+    "claude-code": {
+      "Anthropic-Version": ["2023-06-01"],
+      "User-Agent": ["claude-cli/1.0.0 (external, cli)"],
+      "X-App": ["cli"],
+    },
+  }));
+  const strictRelay = await fingerprintGateway(t, {
+    handler: ({ req, payload, res, complete }) => {
+      const path = req.url || "";
+      const ua = req.headers["user-agent"] || "";
+      const uaMatch = /^claude-cli\/(\d+)\.(\d+)\.(\d+)/.exec(ua);
+      const modernUa = Boolean(uaMatch && (Number(uaMatch[1]) > 2 || (Number(uaMatch[1]) === 2 && Number(uaMatch[3]) >= 350)));
+      const hasSystem = path.includes("messages")
+        ? Array.isArray(payload.system) && payload.system.some(b => /You are Claude Code/i.test(b?.text || ""))
+        : path.includes("responses")
+          ? typeof payload.instructions === "string" && /You are Claude Code/i.test(payload.instructions)
+          : Array.isArray(payload.messages) && payload.messages.some(m => m.role === "system" && /You are Claude Code/i.test(m.content || ""));
+      if (!modernUa || !hasSystem) {
+        res.writeHead(403, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { code: "client_not_allowed", message: "本站 Claude 模型仅支持最新 Claude Code 客户端使用，请升级客户端至最新版本后重试" } }));
+        return;
+      }
+      complete(path.includes("messages") || payload.input ? numberReply(320) : FIXTURE_HTML);
+    },
+  });
+  const gateway = new Gateway({ url: strictRelay.url, configDir });
+
+  // 1. Gateway.generate on messages: injects system on first call, upgrades stale 1.0.0 UA on 403 retry and succeeds
+  const msgBuilt = buildGenerationRequest(`${strictRelay.url}/v1`, { id: "fixture/messages", efforts: [] }, { prompt: "draw pelican", maxTokens: 512, api: "messages" });
+  let genContent = "";
+  const genOut = await gateway.generate(msgBuilt, { clientIdentity: "claude-code", onChunk: chunk => { genContent += chunk.content || ""; } });
+  assert.ok(genContent.length > 0);
+  assert.equal(genOut.api, "messages");
+  assert.equal(strictRelay.seen.requests.length, 2, "stale 1.0.0 UA triggers single retry with upgraded 2.1.355 UA");
+  assert.equal(strictRelay.seen.requests[0].payload.system[0].text, CLAUDE_CODE_SYSTEM_TEXT);
+  assert.equal(strictRelay.seen.requests[1].headers["user-agent"], "claude-cli/2.1.355 (external, cli)");
+
+  // 1b. Gateway.generate on chat_completions: injects system role message + upgrades stale UA on 403 retry
+  const beforeChat = strictRelay.seen.requests.length;
+  const chatBuilt = buildGenerationRequest(`${strictRelay.url}/v1`, { id: "fixture/chat", efforts: [] }, { prompt: "draw pelican", maxTokens: 512, api: "chat_completions" });
+  let chatContent = "";
+  await gateway.generate(chatBuilt, { clientIdentity: "claude-code", onChunk: chunk => { chatContent += chunk.content || ""; } });
+  assert.ok(chatContent.includes("<svg"));
+  const chatReqs = strictRelay.seen.requests.slice(beforeChat);
+  assert.equal(chatReqs.length, 2);
+  assert.deepEqual(chatReqs[0].payload.messages[0], { role: "system", content: CLAUDE_CODE_SYSTEM_TEXT });
+  assert.equal(chatReqs[1].headers["user-agent"], "claude-cli/2.1.355 (external, cli)");
+
+  // 2. sampleFingerprint on messages: first attempt has NO system prompt (preserves normal calibration);
+  //    on 403 client_not_allowed, retries once with Claude Code system block + upgraded UA and succeeds!
+  const beforeFp = strictRelay.seen.requests.length;
+  const fpSample = await sampleFingerprint(
+    gateway,
+    { model: "fixture/messages", api: "messages", effort: "", maxTokens: 1024, strict: false, serviceTier: "default", account: "", clientIdentity: "claude-code" },
+    { prompt: "list 320 numbers", expected_count: 320 },
+  );
+  assert.equal(fpSample.state, "complete");
+  const fpReqs = strictRelay.seen.requests.slice(beforeFp);
+  assert.equal(fpReqs.length, 2);
+  assert.equal(fpReqs[0].payload.system, undefined, "fingerprint first attempt stays prompt-free for normal relays");
+  assert.equal(fpReqs[1].payload.system[0].text, CLAUDE_CODE_SYSTEM_TEXT);
+  assert.equal(fpReqs[1].headers["user-agent"], "claude-cli/2.1.355 (external, cli)");
+
+  // 3. sampleFingerprint on responses: retries once with Claude Code instructions + upgraded UA and succeeds!
+  const beforeResp = strictRelay.seen.requests.length;
+  const fpResp = await sampleFingerprint(
+    gateway,
+    { model: "fixture/responses", api: "responses", effort: "", maxTokens: 1024, strict: false, serviceTier: "default", account: "", clientIdentity: "claude-code" },
+    { prompt: "list 320 numbers", expected_count: 320 },
+  );
+  assert.equal(fpResp.state, "complete");
+  const respReqs = strictRelay.seen.requests.slice(beforeResp);
+  assert.equal(respReqs.length, 2);
+  assert.equal(respReqs[0].payload.instructions, undefined);
+  assert.equal(respReqs[1].instructions ?? respReqs[1].payload.instructions, CLAUDE_CODE_SYSTEM_TEXT);
+  assert.equal(respReqs[1].headers["user-agent"], "claude-cli/2.1.355 (external, cli)");
+});
+
+test("isClaudeSeriesModel and UI auto-switch Claude models to claude-code while returning Codex/other models to follow-global", async t => {
+  // 1. Unit checks for model family detection (must ignore provider name containing Claude and non-Claude cc-format models)
+  assert.equal(isClaudeSeriesModel({ id: "xingchiapi/claude-opus-5-5", name: "Claude Opus 5.5 · 星驰", provider: "xingchiapi", providerName: "星驰" }), true);
+  assert.equal(isClaudeSeriesModel({ id: "any/claude-fable-5-2", name: "Claude Fable 5.2", provider: "any", providerName: "Any" }), true);
+  assert.equal(isClaudeSeriesModel({ id: "xingchiapi/gpt-6.3-astra", name: "GPT-6.3 Astra · 星驰", provider: "xingchiapi", providerName: "星驰" }), false);
+  assert.equal(isClaudeSeriesModel({ id: "keyruo/gpt-5.3-codex", name: "GPT-5.3 Codex", provider: "keyruo", providerName: "KeyRuo" }), false);
+  assert.equal(isClaudeSeriesModel({ id: "any/gemini-4-neon-cc-format", name: "gemini-4-neon-cc-format · Any", provider: "any", providerName: "Any" }), false);
+  assert.equal(isClaudeSeriesModel({ id: "claude-hub/gpt-6.3-astra", name: "GPT-6.3 Astra · Claude中转", provider: "claude-hub", providerName: "Claude中转" }), false);
+  assert.equal(autoClientIdentityForModel({ id: "xingchiapi/claude-opus-5-5", provider: "xingchiapi" }), "claude-code");
+  assert.equal(autoClientIdentityForModel({ id: "xingchiapi/gpt-6.3-astra", provider: "xingchiapi" }), "");
+
+  // 2. UI integration: global identity stays untouched ("codex") across switching Claude <-> Codex/other models on same provider
+  const submitted = [];
+  const savedFavorites = [];
+  const models = [
+    { id: "xingchiapi/claude-opus-5-5", name: "Claude Opus 5.5 · 星驰", provider: "xingchiapi", providerName: "星驰", efforts: [] },
+    { id: "xingchiapi/gpt-6.3-astra", name: "GPT-6.3 Astra · 星驰", provider: "xingchiapi", providerName: "星驰", efforts: [] },
+    { id: "any/gemini-4-neon-cc-format", name: "gemini-4-neon-cc-format · Any", provider: "any", providerName: "Any", efforts: [] },
+  ];
+  const settingsState = {
+    revision: 0,
+    manual: {
+      pelican: { maxTokens: 64000, timeoutMs: 600000, concurrency: 2, prompt: "draw", api: "auto", clientIdentity: "codex" },
+      candy: { maxTokens: 64000, timeoutMs: 600000, concurrency: 3, api: "auto", clientIdentity: "codex" },
+      fingerprint: { maxTokens: 64000, timeoutMs: 600000, concurrency: 3, api: "auto", strict: false, serviceTier: "default", clientIdentity: "codex" },
+    },
+    retention: { days: 7 },
+    progressNotice: { enabled: true },
+    clientIdentityByProvider: { xingchiapi: "claude-code" },
+    presets: [],
+  };
+  const ui = await uiHarness({
+    bootstrap: { version: "1.3.1", models, runs: [], defaultPrompt: "draw", accountsAvailable: true, favoritesAvailable: true, settings: settingsState, settingsCapabilities: { memory: true, retention: true } },
+    create: async body => {
+      submitted.push(body);
+      return { runs: (body.targets || body.models).map((item, i) => ({ id: `r-${submitted.length}-${i}`, batchId: `b-${submitted.length}`, kind: "pelican", model: item.modelId || item.id, status: "queued", createdAt: new Date().toISOString() })) };
+    },
+    settings: async (_path, options) => {
+      if (!options.body) return { settings: settingsState };
+      const req = JSON.parse(options.body);
+      settingsState.revision++;
+      return { revision: settingsState.revision, changed: req.patch };
+    },
+    favorites: async (path, body) => {
+      if (path === "api/favorites/save") savedFavorites.push(body);
+      return { enabled: true, concurrency: 3, favorites: [], plans: [] };
+    },
+  });
+  t.after(() => ui.closeStream());
+  await waitFor(() => !ui.elements.get("generate").disabled);
+  assert.equal(ui.elements.get("client-identity").value, "codex");
+
+  const checkbox = modelId => ui.descendants(ui.elements.get("model-list"), "input").find(el => el.value === modelId);
+  const idSelectFor = modelId => ui.descendants(ui.elements.get("selected-models"), "select").find(el => el.className === "selected-identity-select" && el.dataset.modelId === modelId);
+
+  // 2a. Select Claude model -> auto switches to claude-code; global remains codex
+  checkbox("xingchiapi/claude-opus-5-5").checked = true;
+  await checkbox("xingchiapi/claude-opus-5-5").fire("change");
+  assert.equal(idSelectFor("xingchiapi/claude-opus-5-5")?.value, "claude-code");
+  assert.equal(ui.elements.get("client-identity").value, "codex", "global client identity must remain unchanged");
+  await ui.elements.get("generate").fire("click");
+  await waitFor(() => submitted.length === 1);
+  assert.equal(submitted[0].clientIdentity, "codex");
+  assert.equal(submitted[0].targets[0].clientIdentity, "claude-code");
+
+  // 2b. Switch same provider (xingchiapi) from Claude to Codex/GPT -> auto returns to "" (follow global), even though clientIdentityByProvider had claude-code
+  checkbox("xingchiapi/claude-opus-5-5").checked = false;
+  await checkbox("xingchiapi/claude-opus-5-5").fire("change");
+  checkbox("xingchiapi/gpt-6.3-astra").checked = true;
+  await checkbox("xingchiapi/gpt-6.3-astra").fire("change");
+  assert.equal(idSelectFor("xingchiapi/gpt-6.3-astra")?.value, "", "non-Claude model must reset to follow-global");
+  assert.equal(ui.elements.get("client-identity").value, "codex");
+  await ui.elements.get("generate").fire("click");
+  await waitFor(() => submitted.length === 2);
+  assert.equal(submitted[1].clientIdentity, "codex");
+  assert.equal(submitted[1].targets[0].clientIdentity, undefined, "follow-global omits per-target override so global codex applies");
+
+  // 2c. Mixed selection on same provider + non-Claude cc-format model -> Claude gets claude-code, GPT & Gemini follow global
+  checkbox("xingchiapi/claude-opus-5-5").checked = true;
+  await checkbox("xingchiapi/claude-opus-5-5").fire("change");
+  checkbox("any/gemini-4-neon-cc-format").checked = true;
+  await checkbox("any/gemini-4-neon-cc-format").fire("change");
+  assert.equal(idSelectFor("xingchiapi/claude-opus-5-5")?.value, "claude-code");
+  assert.equal(idSelectFor("xingchiapi/gpt-6.3-astra")?.value, "");
+  assert.equal(idSelectFor("any/gemini-4-neon-cc-format")?.value, "");
+  await ui.elements.get("generate").fire("click");
+  await waitFor(() => submitted.length === 3);
+  const byModel = new Map(submitted[2].targets.map(item => [item.modelId, item.clientIdentity]));
+  assert.equal(byModel.get("xingchiapi/claude-opus-5-5"), "claude-code");
+  assert.equal(byModel.get("xingchiapi/gpt-6.3-astra"), undefined);
+  assert.equal(byModel.get("any/gemini-4-neon-cc-format"), undefined);
+
+  // 2d. Add selected to automatic tests preserves auto claude-code for Claude and global codex for non-Claude
+  await ui.elements.get("favorite-selected").fire("click");
+  await waitFor(() => savedFavorites.length === 3);
+  const favByModel = new Map(savedFavorites.map(item => [item.modelId, item.clientIdentities?.pelican]));
+  assert.equal(favByModel.get("xingchiapi/claude-opus-5-5"), "claude-code");
+  assert.equal(favByModel.get("xingchiapi/gpt-6.3-astra"), "codex");
+  assert.equal(favByModel.get("any/gemini-4-neon-cc-format"), "codex");
 });
