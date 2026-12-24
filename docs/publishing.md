@@ -23,7 +23,7 @@ Magpie 的普通 npm 搜索当前主要筛选 OpenCode 供应商插件和 pi pro
 先在数据中核对版本内容和已发布状态，再生成单个版本的说明文件：
 
 ```powershell
-node tools/release-notes.mjs 1.3.4 dist/release-notes-v1.3.4.md
+node tools/release-notes.mjs 1.3.5 dist/release-notes-v1.3.5.md
 ```
 
 导出器只写本地 Markdown，不执行发布或远端修改。本地开发条目不允许作为正式说明导出；准备已授权的正式发布时，在最终交付文件中设置版本日期和发行链接，去掉本地标记，完成检查后发布，再回读标签、资产、日期与内容。修改已有 GitHub 说明应先备份原正文，用 `--notes-file` 或 JSON 文件传入真实换行，并重新读取确认；标签、资产和原发布时间继续保留。
@@ -87,15 +87,15 @@ README.md  CHANGELOG.md  LICENSE  THIRD_PARTY_NOTICES.md  .gitignore  .gitattrib
 
 开发工作目录还保留内部设计与验证材料。发布时使用白名单生成的 ZIP 解压目录作为 Git 仓库来源，避免直接把整个开发目录推上网。安装包不含运行数据、自动计划、参考库缓存、烟雾测试结果或内部验证报告。npm 包只包含运行文件与公开文档；ZIP 另含开发工具及测试。
 
-以下命令检查 1.3.4 并生成发布包。
+以下命令检查 1.3.5 并生成发布包。
 
 ```powershell
 node --test --test-concurrency=1 tests/*.test.mjs
 bun test --max-concurrency=1 ./tests
 bun tools/check-static.mjs
 npm pack --dry-run --json
-powershell -NoProfile -File tools/package.ps1 -OutputDirectory dist/release-1.3.4
-powershell -NoProfile -File tools/check-package.ps1 -Archive dist/release-1.3.4/magpie-pelican-bench-1.3.4.zip
+powershell -NoProfile -File tools/package.ps1 -OutputDirectory dist/release-1.3.5
+powershell -NoProfile -File tools/check-package.ps1 -Archive dist/release-1.3.5/magpie-pelican-bench-1.3.5.zip
 npm pack --pack-destination dist --ignore-scripts
 ```
 
@@ -108,7 +108,7 @@ npm pack --pack-destination dist --ignore-scripts
 准备好正式版的代码和版本号后，在装有 Windows SDK SignTool 和代码签名证书的 Windows 机器上运行签名脚本。证书需在当前用户或本机的个人证书库中可用，并能访问对应私钥。公开分发应使用目标 Windows 设备信任的证书。
 
 ```powershell
-.\tools\sign-windows-helpers.ps1 -CertificateThumbprint '<代码签名证书指纹>' -OutputDirectory dist/release-1.3.4-signed
+.\tools\sign-windows-helpers.ps1 -CertificateThumbprint '<代码签名证书指纹>' -OutputDirectory dist/release-1.3.5-signed
 ```
 
 本机证书库使用 `-CertificateStore LocalMachine`。如需指定 SignTool 位置，传入 `-SignToolPath`。签名采用 SHA-256 和 RFC 3161 时间戳，`-TimestampUrl` 可指定证书颁发方提供的时间戳地址。

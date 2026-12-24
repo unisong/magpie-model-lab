@@ -18,7 +18,14 @@ test("diagnosis distinguishes upstream limits, timeout and local storage from ge
   assert.equal(typeof diagnostics.failureInfo, "function", "Specific failure explanations are missing");
   for (const [error, code] of [["生成失败（HTTP 429）：Too many requests", "rate-limit"], ["生成超时，已终止上游请求", "timeout"],
     ["生成失败（HTTP 401）：Unauthorized", "authentication"], ["结果保存失败：EACCES", "storage"],
-    ["响应在结束标志之前断开，保留了已收到的输出", "connection"], ["未知上游错误", "request"]]) {
+    ["响应在结束标志之前断开，保留了已收到的输出", "connection"],
+    ["响应缺少有效的结束状态，保留了已收到的输出", "connection"],
+    ["采样未正常结束：响应中断", "connection"],
+    ["Upstream HTTP/2 stream failed", "connection"],
+    ["Responses 请求失败：Upstream HTTP/2 stream failed", "connection"],
+    ["stream error: stream ID 3; INTERNAL_ERROR", "connection"],
+    ["Account terminated", "request"],
+    ["未知上游错误", "request"]]) {
     const info = diagnostics.failureInfo(record("failed", { status: "error", error }));
     assert.equal(info.code, code); assert.equal(info.tone, "error"); assert.ok(info.advice.length > 5);
   }

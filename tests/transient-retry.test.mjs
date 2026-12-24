@@ -9,8 +9,8 @@ import { createLabTools } from '../ui/lab-tools.mjs';
 import { Settings } from '../lib/settings.mjs';
 import { ConfigTransfer } from '../lib/config-transfer.mjs';
 import { QueuePolicy, DEFAULT_QUEUE, queuePolicyHash } from '../lib/queue-policy.mjs';
-import { requestDiagnosticReport } from '../lib/diagnostics.mjs';
-import { isTransientRetryable, normalizeTransientRetry } from '../lib/transient-retry.mjs';
+import { failureInfo, requestDiagnosticReport } from '../lib/diagnostics.mjs';
+import { isTransientRetryable, isTransientStreamErrorMessage, normalizeTransientRetry } from '../lib/transient-retry.mjs';
 
 function fakeFingerprintBank() {
   return {
@@ -49,11 +49,20 @@ test('transient-retry helper validates settings and classifies retryable vs non-
   assert.equal(isTransientRetryable({ upstreamStatus: 408 }, okControl), true);
   assert.equal(isTransientRetryable(new TypeError('fetch failed'), okControl), true);
   assert.equal(isTransientRetryable(Object.assign(new Error('reset'), { code: 'ECONNRESET' }), okControl), true);
+  assert.equal(isTransientRetryable(Object.assign(new Error('h2'), { code: 'ERR_HTTP2_STREAM_ERROR' }), okControl), true);
+  assert.equal(isTransientRetryable(Object.assign(new Error('Upstream HTTP/2 stream failed'), { status: 502 }), okControl), true);
+  assert.equal(isTransientRetryable(Object.assign(new Error('Responses 请求失败：Upstream HTTP/2 stream failed'), { status: 502 }), okControl), true);
+  assert.equal(isTransientRetryable(Object.assign(new Error('stream error: stream ID 7; INTERNAL_ERROR'), { status: 502 }), okControl), true);
+  assert.equal(isTransientStreamErrorMessage('upstream prematurely closed connection'), true);
+  assert.equal(isTransientStreamErrorMessage('unexpected EOF'), true);
 
   assert.equal(isTransientRetryable({ upstreamStatus: 401 }, okControl), false);
+  assert.equal(isTransientRetryable({ upstreamStatus: 401, message: 'Upstream HTTP/2 stream failed' }, okControl), false);
   assert.equal(isTransientRetryable({ upstreamStatus: 403 }, okControl), false);
   assert.equal(isTransientRetryable({ upstreamStatus: 400 }, okControl), false);
   assert.equal(isTransientRetryable(Object.assign(new Error('模型拒绝了生成请求'), { status: 502 }), okControl), false);
+  assert.equal(isTransientRetryable(Object.assign(new Error('Account terminated'), { status: 502 }), okControl), false);
+  assert.equal(isTransientRetryable(Object.assign(new Error('Synthetic SSE error'), { status: 502 }), okControl), false);
   assert.equal(isTransientRetryable({ upstreamStatus: 503 }, { ...okControl, fetchCalled: false }), false);
   assert.equal(isTransientRetryable({ upstreamStatus: 503 }, { ...okControl, reason: 'timeout' }), false);
   const aborted = new AbortController();
@@ -180,6 +189,69 @@ test('premature SSE disconnect resets partial content/reasoning cleanly before A
   assert.equal(existsSync(join(store.dir, run.id, 'reasoning.txt')), false);
 });
 
+test('mid-stream SSE Upstream HTTP/2 stream failed retries once cleanly, classifies as connection on final failure, and skips permanent SSE errors', async t => {
+  let mode = 'recover';
+  let calls = 0;
+  const { runner, seen } = await enhancementSetup(t, {
+    settings: { transientRetry: true },
+    runnerOptions: { retryBackoffMs: 15 },
+    handler({ res }) {
+      calls++;
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      if (mode === 'recover' && calls === 1) {
+        res.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', output_index: 0, content_index: 0, delta: '<!doctype html><style>partial' }) + '\n\n');
+        res.end('event: error\ndata: ' + JSON.stringify({ error: { message: 'Upstream HTTP/2 stream failed' } }) + '\n\n');
+        return;
+      }
+      if (mode === 'recover') {
+        res.end('data: ' + JSON.stringify({
+          type: 'response.completed',
+          response: {
+            status: 'completed',
+            output: [{ type: 'message', content: [{ type: 'output_text', text: FIXTURE_HTML }] }],
+            usage: { input_tokens: 12, output_tokens: 34, total_tokens: 46 },
+          },
+        }) + '\n\n');
+        return;
+      }
+      if (mode === 'always-h2') {
+        res.write('data: ' + JSON.stringify({ type: 'response.output_text.delta', output_index: 0, content_index: 0, delta: '<!doctype html><style>cut' }) + '\n\n');
+        res.end('event: error\ndata: ' + JSON.stringify({ error: { message: 'Upstream HTTP/2 stream failed' } }) + '\n\n');
+        return;
+      }
+      res.end('event: error\ndata: ' + JSON.stringify({ error: { message: 'Invalid model quota' } }) + '\n\n');
+    },
+  });
+
+  const [recovered] = await runner.submit({ kind: 'pelican', api: 'responses', models: [{ id: 'fixture/one' }], prompt: 'h2 recover' });
+  await waitFor(() => runner.get(recovered.id)?.status === 'completed' && !runner.busy(recovered.id));
+  const savedRecovered = await runner.read(recovered.id);
+  assert.equal(calls, 2);
+  assert.equal(savedRecovered.retryCount, 1);
+  assert.equal(savedRecovered.content, FIXTURE_HTML);
+  assert.equal(savedRecovered.physicalRequests.length, 2);
+
+  mode = 'always-h2';
+  const beforeFail = seen.length;
+  const [failed] = await runner.submit({ kind: 'pelican', api: 'responses', models: [{ id: 'fixture/one' }], prompt: 'h2 persist' });
+  await waitFor(() => runner.get(failed.id)?.status === 'error' && !runner.busy(failed.id));
+  const savedFailed = await runner.read(failed.id);
+  assert.equal(seen.length - beforeFail, 2);
+  assert.equal(savedFailed.retryCount, 1);
+  assert.equal(savedFailed.error, 'Upstream HTTP/2 stream failed');
+  assert.equal(failureInfo(savedFailed)?.code, 'connection');
+  assert.equal(failureInfo(savedFailed)?.label, '响应中断');
+
+  mode = 'permanent';
+  const beforePermanent = seen.length;
+  const [permanent] = await runner.submit({ kind: 'pelican', api: 'responses', models: [{ id: 'fixture/one' }], prompt: 'sse permanent' });
+  await waitFor(() => runner.get(permanent.id)?.status === 'error' && !runner.busy(permanent.id));
+  const savedPermanent = await runner.read(permanent.id);
+  assert.equal(seen.length - beforePermanent, 1);
+  assert.equal(savedPermanent.retryCount, undefined);
+  assert.equal(failureInfo(savedPermanent)?.code, 'request');
+});
+
 test('enabled transientRetry stops after 1 retry when both attempts fail (never loops)', async t => {
   const { runner, seen } = await enhancementSetup(t, {
     settings: { transientRetry: true },
@@ -270,6 +342,48 @@ test('fingerprint retries only the transiently failed sample once and scores all
   assert.equal(saved.samples.filter(s => s.retryCount === 1).length, 1);
   assert.equal(saved.samples.filter(s => ['complete', 'truncated'].includes(s.state)).length, 3);
   assert.equal(saved.analysis.decision, 'scored');
+});
+
+test('fingerprint retries SSE Upstream HTTP/2 stream failed once and fails explicitly as connection when retries are disabled', async t => {
+  let calls = 0;
+  const { runner, seen } = await enhancementSetup(t, {
+    settings: { transientRetry: true },
+    runnerOptions: { bank: fakeFingerprintBank(), retryBackoffMs: 15 },
+    handler({ res }) {
+      calls++;
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'x-magpie-provider': 'fixture', 'x-magpie-model': 'fixture/one' });
+      if (calls === 1) {
+        res.write('data: ' + JSON.stringify({ model: 'fixture/one', id: 'fp-cut', choices: [{ index: 0, delta: { content: FINGERPRINT_NUMBERS + ', ' } }] }) + '\n\n');
+        res.end('event: error\ndata: ' + JSON.stringify({ error: { message: 'Upstream HTTP/2 stream failed' } }) + '\n\n');
+        return;
+      }
+      res.end('data: ' + JSON.stringify({ model: 'fixture/one', id: 'fp-' + calls, choices: [{ index: 0, delta: { content: FINGERPRINT_NUMBERS }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 50, total_tokens: 60 } }) + '\n\ndata: [DONE]\n\n');
+    },
+  });
+
+  const [run] = await runner.submit({ kind: 'fingerprint', concurrency: 3, models: [{ id: 'fixture/one' }] });
+  await waitFor(() => runner.get(run.id)?.status === 'completed' && !runner.busy(run.id));
+  const saved = await runner.read(run.id);
+  assert.equal(seen.length, 4);
+  assert.equal(saved.retryCount, 1);
+  assert.equal(saved.samples.filter(s => s.retryCount === 1).length, 1);
+  assert.equal(saved.analysis.decision, 'scored');
+
+  const disabled = await enhancementSetup(t, {
+    settings: { transientRetry: false },
+    runnerOptions: { bank: fakeFingerprintBank(), retryBackoffMs: 15 },
+    handler({ res }) {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'x-magpie-provider': 'fixture', 'x-magpie-model': 'fixture/one' });
+      res.write('data: ' + JSON.stringify({ model: 'fixture/one', id: 'fp-cut', choices: [{ index: 0, delta: { content: FINGERPRINT_NUMBERS + ', ' } }] }) + '\n\n');
+      res.end('event: error\ndata: ' + JSON.stringify({ error: { message: 'Upstream HTTP/2 stream failed' } }) + '\n\n');
+    },
+  });
+  const [failedRun] = await disabled.runner.submit({ kind: 'fingerprint', concurrency: 3, models: [{ id: 'fixture/one' }] });
+  await waitFor(() => disabled.runner.get(failedRun.id)?.status === 'error' && !disabled.runner.busy(failedRun.id));
+  const savedFailed = await disabled.runner.read(failedRun.id);
+  assert.equal(disabled.seen.length, 3);
+  assert.ok(savedFailed.samples.every(s => s.state === 'failed'));
+  assert.equal(failureInfo(savedFailed)?.code, 'connection');
 });
 
 test('cancelling a run waiting in retry_backoff cancels cleanly without firing Attempt 2', async t => {

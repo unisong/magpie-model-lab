@@ -21,7 +21,7 @@ export async function enhancementSetup(t, { handler, accounts, runnerOptions = {
     if (req.url === '/v1/models') return res.end(JSON.stringify({ data: ['one', 'two'].map(id => ({ id: 'fixture/' + id, name: id, reasoning_levels: ['high'], modalities: { output: ['text'] } })) }));
     if (req.url === '/v1/magpie/quotas?kept=1') return res.end(JSON.stringify({ data: candidates.map(account => ({ provider: account.provider, user: account.id, alias: account.name, on: account.enabled, available: account.available, kind: 'subscription' })) }));
     if (req.url.startsWith('/v1/magpie/route?')) return res.end(JSON.stringify(routes.get(new URL(req.url, 'http://fixture').searchParams.get('session')) || {}));
-    if (req.url !== '/v1/chat/completions') { res.writeHead(404); return res.end(); }
+    if (!['/v1/chat/completions', '/v1/responses', '/v1/messages'].includes(req.url)) { res.writeHead(404); return res.end(); }
     let raw = ''; for await (const part of req) raw += part;
     const payload = JSON.parse(raw), account = req.headers['x-magpie-account'] || '', session = req.headers['x-magpie-session'];
     seen.push({ payload, account, session });
