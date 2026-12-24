@@ -35,7 +35,7 @@ import { createChangelog } from './changelog.mjs';
   const repeatedLayouts = new WeakMap();
   let historyGroups = new Map(), historyKeys = new Map(), dailyPreview = null, historyTimeZone;
   let historyPosition = null, historyScrollFrame = null;
-  let resultDetail = null;
+  let resultDetail = null, animationLightbox = null;
   const gifDrafts = new Map();
   const views = {
     current: { batchId: "", ids: [], recentIds: [], results: "results", scroll: "preview-scroll", note: "batch-note", empty: "empty-state", cancel: "cancel-all" },
@@ -1067,6 +1067,7 @@ import { createChangelog } from './changelog.mjs';
       }
     }
     if (resultDetail?.id === id) renderResultDetail(); else refreshResultInsights();
+    if (animationLightbox?.id === id) renderAnimationLightbox();
     favoritesUI.progress(id);
   }
 
@@ -1130,6 +1131,7 @@ import { createChangelog } from './changelog.mjs';
   function removeRuns(ids, protectLateUpdates = true) {
     const affectsExport = exportedBatch && ids.some(id => historyKeys.get(id) === exportedBatch);
     if (resultDetail && ids.includes(resultDetail.id)) favoritesUI.closeDrawer();
+    if (animationLightbox && ids.includes(animationLightbox.id)) closeAnimationLightbox();
     for (const id of ids) {
       if (protectLateUpdates) {
         removed.delete(id); removed.add(id);
@@ -1283,6 +1285,7 @@ import { createChangelog } from './changelog.mjs';
       if (card.stopped) return replay(card);
       card.stopped = true; renderShown(id);
     });
+    card.inspect = iconButton("maximize", "大图检视", () => openAnimationLightbox(id, card.inspect, card));
     card.restart = iconButton("replay", "重播", () => replay(card));
     card.open = iconButton("external", "在浏览器打开", async () => {
       if (card.opening || card.open.disabled) return;
@@ -1299,7 +1302,7 @@ import { createChangelog } from './changelog.mjs';
       finally { card.cancelling = false; renderCard(id, view); }
     });
     card.disclose = detailButton(card, "源码与详情");
-    controls.append(card.restart, card.open, card.cancel, card.disclose);
+    controls.append(card.inspect, card.restart, card.open, card.cancel, card.disclose);
     card.zone = node("div", "preview-zone"); card.placeholder = node("div", "preview-placeholder"); card.zone.append(card.placeholder);
     previewCards.set(card.zone, card);
     card.inViewport = !visibilityObserver; visibilityObserver?.observe(card.zone);
@@ -1423,7 +1426,208 @@ import { createChangelog } from './changelog.mjs';
     resultDetail?.progressView?.update();
     const run = runs.get(resultDetail?.id); if (document.visibilityState !== "hidden" && run && active(run)) { run.loaded = false; loadDetail(run.id); }
   });
-  addEventListener("resize", () => { for (const card of cards.values()) fitPreview(card); });
+  addEventListener("resize", () => { for (const card of cards.values()) fitPreview(card); layoutAnimationLightbox(); });
+
+  const iconLabelButton = (iconName, label, action, className = "") => {
+    const out = button("", action, className);
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    svg.setAttribute("class", "icon"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("focusable", "false");
+    use.setAttribute("href", `#i-${iconName}`); svg.append(use);
+    out.append(svg, node("span", "", label));
+    return out;
+  };
+
+  function setLightboxStatus(message = "", isError = false) {
+    const el = $("lightbox-status"); if (!el) return;
+    text(el, message); el.hidden = !message; el.dataset.error = String(Boolean(isError));
+  }
+
+  function updateLightboxPanShield() {
+    const shield = $("lightbox-pan-shield"), toggle = $("lightbox-pan-toggle");
+    if (!shield || !toggle) return;
+    const activePan = Boolean(animationLightbox && (animationLightbox.panMode || animationLightbox.spacePan));
+    shield.hidden = !activePan;
+    toggle.setAttribute("aria-pressed", String(Boolean(animationLightbox?.panMode)));
+  }
+
+  function layoutAnimationLightbox() {
+    const lb = animationLightbox; if (!lb) return;
+    const stage = $("lightbox-stage"), canvas = $("lightbox-canvas");
+    if (!stage || !canvas) return;
+    const availW = Math.max(240, (stage.clientWidth || innerWidth || 960) - 32);
+    const availH = Math.max(180, (stage.clientHeight || innerHeight || 600) - 32);
+    const fitScale = Math.max(0.25, Math.min(3, Math.min(availW / lb.width, availH / lb.height)));
+    const scale = lb.mode === "fit" ? fitScale : lb.zoom;
+    lb.effectiveScale = scale;
+    canvas.style.width = `${Math.max(1, Math.round(lb.width * scale))}px`;
+    canvas.style.height = `${Math.max(1, Math.round(lb.height * scale))}px`;
+    if (lb.frame) {
+      lb.frame.style.width = `${lb.width}px`;
+      lb.frame.style.height = `${lb.height}px`;
+      lb.frame.style.transform = `scale(${scale})`;
+    }
+    const pct = Math.round(scale * 100);
+    const readout = $("lightbox-scale-readout");
+    if (readout) text(readout, `${lb.width}×${lb.height} · ${lb.mode === "fit" ? `适应 ${pct}%` : `${pct}%`}`);
+    const presets = [["lightbox-zoom-fit", lb.mode === "fit"], ["lightbox-zoom-100", lb.mode === "fixed" && Math.abs(lb.zoom - 1) < 0.01], ["lightbox-zoom-150", lb.mode === "fixed" && Math.abs(lb.zoom - 1.5) < 0.01], ["lightbox-zoom-200", lb.mode === "fixed" && Math.abs(lb.zoom - 2) < 0.01], ["lightbox-zoom-300", lb.mode === "fixed" && Math.abs(lb.zoom - 3) < 0.01]];
+    for (const [id, pressed] of presets) $(id)?.setAttribute("aria-pressed", String(pressed));
+    if ($("lightbox-zoom-out")) $("lightbox-zoom-out").disabled = scale <= 0.51 && lb.mode === "fixed";
+    if ($("lightbox-zoom-in")) $("lightbox-zoom-in").disabled = scale >= 3.99 && lb.mode === "fixed";
+  }
+
+  function setLightboxZoom(nextMode, nextZoom = 1) {
+    const lb = animationLightbox; if (!lb) return;
+    lb.mode = nextMode;
+    if (nextMode === "fixed") lb.zoom = Math.max(0.5, Math.min(4, Math.round(nextZoom * 100) / 100));
+    layoutAnimationLightbox();
+  }
+
+  function stepLightboxZoom(delta) {
+    const lb = animationLightbox; if (!lb) return;
+    const base = lb.mode === "fit" ? (lb.effectiveScale || 1) : lb.zoom;
+    const snapped = delta > 0 ? Math.ceil((base + 0.01) * 4) / 4 : Math.floor((base - 0.01) * 4) / 4;
+    setLightboxZoom("fixed", Math.max(0.5, Math.min(4, snapped)));
+  }
+
+  function renderAnimationLightbox() {
+    const lb = animationLightbox; if (!lb) return;
+    const run = runs.get(lb.id);
+    if (!run || run.status !== "completed") { closeAnimationLightbox(); return; }
+    const [name, provider] = resultNames(run);
+    text($("lightbox-title"), name);
+    text($("lightbox-meta"), [provider, when(run.createdAt), run.elapsedMs != null ? `耗时 ${seconds(run.elapsedMs)}` : ""].filter(Boolean).join(" · "));
+    if ($("lightbox-replay")) $("lightbox-replay").disabled = Boolean(run.loading || lb.reloading);
+    if ($("lightbox-open-browser")) $("lightbox-open-browser").disabled = Boolean(run.loading || lb.opening);
+    const url = run.previewUrl || "";
+    const canvas = $("lightbox-canvas");
+    if (url && lb.url !== url) {
+      lb.frame?.remove(); lb.frame = null;
+      lb.url = url;
+      const frame = document.createElement("iframe");
+      frame.title = `${name} 的大图检视`;
+      frame.setAttribute("sandbox", "allow-scripts");
+      frame.referrerPolicy = "no-referrer";
+      frame.src = url;
+      lb.frame = frame;
+      canvas.replaceChildren(frame);
+      setLightboxStatus(lb.error || "", Boolean(lb.error));
+    } else if (!url) {
+      lb.frame?.remove(); lb.frame = null; lb.url = "";
+      canvas.replaceChildren();
+      setLightboxStatus(run.loadError || (run.loading ? "正在加载高清动画预览…" : "正在获取预览链接…"), Boolean(run.loadError));
+    }
+    layoutAnimationLightbox();
+    updateLightboxPanShield();
+    if (!run.loaded && !run.loading && !run.loadError) loadDetail(lb.id);
+  }
+
+  function openAnimationLightbox(id, opener = null, card = null) {
+    const run = runs.get(id);
+    if (!run || (run.kind || "pelican") !== "pelican" || run.status !== "completed") return;
+    const root = $("animation-lightbox"); if (!root) return;
+    if (animationLightbox) closeAnimationLightbox(false);
+    animationLightbox = { id, opener, card, width: card?.width || resultDetail?.preview?.width || 960, height: card?.height || resultDetail?.preview?.height || 600, mode: "fit", zoom: 1, effectiveScale: 1, panMode: false, spacePan: false, frame: null, url: "", error: "", reloading: false, opening: false };
+    root.hidden = false;
+    setLightboxStatus("");
+    renderAnimationLightbox();
+    $("lightbox-title")?.focus({ preventScroll: true });
+  }
+
+  function closeAnimationLightbox(restoreFocus = true) {
+    const lb = animationLightbox; if (!lb) return;
+    animationLightbox = null;
+    lb.frame?.remove(); lb.frame = null;
+    $("lightbox-canvas")?.replaceChildren();
+    if ($("lightbox-pan-shield")) { $("lightbox-pan-shield").hidden = true; delete $("lightbox-pan-shield").dataset.dragging; }
+    if ($("animation-lightbox")) $("animation-lightbox").hidden = true;
+    setLightboxStatus("");
+    if (restoreFocus && lb.opener?.isConnected && !lb.opener.disabled) lb.opener.focus({ preventScroll: true });
+  }
+
+  $("lightbox-backdrop")?.addEventListener("click", () => closeAnimationLightbox());
+  $("lightbox-close")?.addEventListener("click", () => closeAnimationLightbox());
+  $("lightbox-zoom-out")?.addEventListener("click", () => stepLightboxZoom(-0.25));
+  $("lightbox-zoom-in")?.addEventListener("click", () => stepLightboxZoom(0.25));
+  $("lightbox-zoom-fit")?.addEventListener("click", () => setLightboxZoom("fit"));
+  $("lightbox-zoom-100")?.addEventListener("click", () => setLightboxZoom("fixed", 1));
+  $("lightbox-zoom-150")?.addEventListener("click", () => setLightboxZoom("fixed", 1.5));
+  $("lightbox-zoom-200")?.addEventListener("click", () => setLightboxZoom("fixed", 2));
+  $("lightbox-zoom-300")?.addEventListener("click", () => setLightboxZoom("fixed", 3));
+  $("lightbox-pan-toggle")?.addEventListener("click", () => {
+    if (!animationLightbox) return;
+    animationLightbox.panMode = !animationLightbox.panMode;
+    updateLightboxPanShield();
+  });
+  const replayLightbox = async () => {
+    const lb = animationLightbox; if (!lb || lb.reloading) return;
+    const run = runs.get(lb.id); if (!run) return;
+    lb.reloading = true; lb.error = ""; lb.url = ""; lb.frame?.remove(); lb.frame = null;
+    $("lightbox-canvas")?.replaceChildren();
+    run.previewUrl = ""; run.loaded = false; run.loadError = "";
+    renderAnimationLightbox();
+    try { await loadDetail(lb.id); }
+    finally { if (animationLightbox === lb) { lb.reloading = false; renderAnimationLightbox(); } }
+  };
+  $("lightbox-replay")?.addEventListener("click", replayLightbox);
+  $("lightbox-open-browser")?.addEventListener("click", async () => {
+    const lb = animationLightbox; if (!lb || lb.opening) return;
+    lb.opening = true; lb.error = ""; renderAnimationLightbox();
+    setLightboxStatus("正在系统默认浏览器中打开预览…");
+    try {
+      await api(`api/runs/${lb.id}/open`, { method: "POST" });
+      if (animationLightbox === lb) setLightboxStatus("已在系统默认浏览器中打开当前 HTML 预览。");
+    } catch (err) {
+      if (animationLightbox === lb) { lb.error = err.message; setLightboxStatus(err.message, true); }
+    } finally {
+      if (animationLightbox === lb) { lb.opening = false; renderAnimationLightbox(); }
+    }
+  });
+  {
+    let drag = null;
+    const shield = $("lightbox-pan-shield"), stage = $("lightbox-stage");
+    shield?.addEventListener("pointerdown", event => {
+      if (!animationLightbox || event.button !== 0) return;
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop };
+      shield.dataset.dragging = "true";
+      shield.setPointerCapture?.(event.pointerId);
+    });
+    shield?.addEventListener("pointermove", event => {
+      if (!drag || event.pointerId !== drag.id) return;
+      stage.scrollLeft = drag.left - (event.clientX - drag.x);
+      stage.scrollTop = drag.top - (event.clientY - drag.y);
+    });
+    const endDrag = event => {
+      if (!drag || event.pointerId !== drag.id) return;
+      drag = null; delete shield.dataset.dragging;
+      try { shield.releasePointerCapture?.(event.pointerId); } catch {}
+    };
+    shield?.addEventListener("pointerup", endDrag);
+    shield?.addEventListener("pointercancel", endDrag);
+    const onWheelZoom = event => {
+      if (!animationLightbox) return;
+      if (!event.ctrlKey && !event.metaKey && !animationLightbox.panMode) return;
+      event.preventDefault();
+      stepLightboxZoom(event.deltaY < 0 ? 0.25 : -0.25);
+    };
+    stage?.addEventListener("wheel", onWheelZoom, { passive: false });
+    shield?.addEventListener("wheel", onWheelZoom, { passive: false });
+  }
+  const handleLightboxKeydown = event => {
+    if (!animationLightbox) return;
+    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation?.(); closeAnimationLightbox(); return; }
+    if (event.key === "+" || event.key === "=") { event.preventDefault(); event.stopPropagation?.(); stepLightboxZoom(0.25); return; }
+    if (event.key === "-" || event.key === "_") { event.preventDefault(); event.stopPropagation?.(); stepLightboxZoom(-0.25); return; }
+    if (event.key === "0") { event.preventDefault(); event.stopPropagation?.(); setLightboxZoom("fit"); return; }
+    if (event.key === "1") { event.preventDefault(); event.stopPropagation?.(); setLightboxZoom("fixed", 1); return; }
+    if (event.key === "2") { event.preventDefault(); event.stopPropagation?.(); setLightboxZoom("fixed", 2); return; }
+    if ((event.key === "r" || event.key === "R") && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); event.stopPropagation?.(); replayLightbox(); return; }
+    if (event.key === " " && event.target?.tagName !== "BUTTON") { event.preventDefault(); event.stopPropagation?.(); animationLightbox.spacePan = true; updateLightboxPanShield(); }
+  };
+  $("animation-lightbox")?.addEventListener("keydown", handleLightboxKeydown);
+  addEventListener("keydown", handleLightboxKeydown);
+  addEventListener("keyup", event => {
+    if (animationLightbox && event.key === " ") { animationLightbox.spacePan = false; updateLightboxPanShield(); }
+  });
 
   function detailButton(card, label) {
     const control = button("查看详情", () => { openResultDetail(card.id, card.disclose, card); }, "quiet detail-button");
@@ -1532,9 +1736,23 @@ import { createChangelog } from './changelog.mjs';
     detail.retest = button("复测此条", () => openRetest([run.id], detail.retest));
     detail.retest.hidden = !retestAvailable; footer.append(detail.retest);
     if (kind === "pelican") {
-      detail.preview = { id: run.id, zone: node("div", "preview-zone reading-preview"), width: card.width, height: card.height };
-      content.append(detail.preview.zone); previewCards.set(detail.preview.zone, detail.preview);
-      previewObserver?.observe(detail.preview.zone); footer.append(card.play);
+      detail.previewBar = node("div", "preview-inspect-bar");
+      detail.inspectBtn = iconLabelButton("maximize", "大图检视", () => openAnimationLightbox(run.id, detail.inspectBtn, card), "primary");
+      detail.inspectBtn.title = "全窗放大检视细节（支持 100%–300% 缩放、滚轮缩放与抓手拖移）";
+      detail.replayBtn = iconLabelButton("replay", "重播", () => card ? replay(card) : loadDetail(run.id));
+      detail.replayBtn.title = "从首帧重新播放动画";
+      detail.openBrowserBtn = iconLabelButton("external", "在浏览器打开", async () => {
+        if (detail.openingBrowser || detail.openBrowserBtn.disabled) return;
+        detail.openingBrowser = true; detail.preview.error = ""; renderResultDetail();
+        try { await api(`api/runs/${run.id}/open`, { method: "POST" }); }
+        catch (err) { detail.preview.error = err.message; }
+        finally { detail.openingBrowser = false; if (resultDetail === detail) renderResultDetail(); }
+      });
+      detail.openBrowserBtn.title = "在系统默认浏览器中独立打开此 HTML 预览";
+      detail.previewBar.append(detail.inspectBtn, detail.replayBtn, detail.openBrowserBtn);
+      detail.preview = { id: run.id, zone: node("div", "preview-zone reading-preview"), width: card?.width || 960, height: card?.height || 600 };
+      content.append(detail.previewBar, detail.preview.zone); previewCards.set(detail.preview.zone, detail.preview);
+      previewObserver?.observe(detail.preview.zone); if (card?.play) footer.append(card.play);
     }
     if (kind === "candy") {
       detail.headline = node("div", "record-headline"); detail.answer = node("strong"); detail.verdict = node("span");
@@ -1723,7 +1941,13 @@ import { createChangelog } from './changelog.mjs';
         preview.frame.setAttribute("sandbox", "allow-scripts"); preview.frame.referrerPolicy = "no-referrer";
         preview.frame.src = url; preview.zone.append(preview.frame); fitPreview(preview);
       }
-      detail.source.hidden = Boolean(url); card.play.hidden = run.status !== "completed" || mode !== "preview";
+      detail.source.hidden = Boolean(url);
+      if (detail.previewBar) {
+        detail.previewBar.hidden = !(mode === "preview" && run.status === "completed");
+        detail.inspectBtn.disabled = detail.replayBtn.disabled = Boolean(run.loading || card?.reloading);
+        detail.openBrowserBtn.disabled = Boolean(run.loading || detail.openingBrowser);
+      }
+      if (card?.play) card.play.hidden = run.status !== "completed" || mode !== "preview";
       text(detail.parameters, `${parameters} · ${generationApi}${identitySuffix}${retrySuffix}`); text(detail.file, run.files?.html || run.files?.response);
     } else if (kind === "fingerprint") {
       const info = run.fingerprint || {};
@@ -1852,7 +2076,8 @@ import { createChangelog } from './changelog.mjs';
     text(card.errorHint, diagnostic?.advice || ""); card.errorHint.title = diagnostic?.advice || "";
     card.cancel.hidden = !active(run);
     card.cancel.disabled = card.cancelling;
-    card.restart.hidden = card.open.hidden = run.status !== "completed";
+    card.inspect.hidden = card.restart.hidden = card.open.hidden = run.status !== "completed";
+    card.inspect.disabled = Boolean(run.loading || card.reloading);
     card.play.disabled = card.restart.disabled = Boolean(run.loading || card.reloading);
     card.open.disabled = Boolean(run.loading || card.opening);
     setIcon(card.play, card.stopped ? "play" : "pause", card.stopped ? "播放预览" : "停止预览");
@@ -2360,6 +2585,17 @@ import { createChangelog } from './changelog.mjs';
       setView("fingerprint"); return;
     }
     if (!data || data.type !== "pelican-preview") return;
+    if (animationLightbox?.id === data.id && animationLightbox.frame?.contentWindow === event.source) {
+      if (data.kind === "size" && Number.isFinite(data.width) && Number.isFinite(data.height) && data.width > 0 && data.height > 0) {
+        animationLightbox.width = Math.ceil(data.width); animationLightbox.height = Math.ceil(data.height);
+        layoutAnimationLightbox();
+      }
+      if (data.kind === "error") {
+        animationLightbox.error = `预览运行错误：${String(data.message).slice(0, 400)}`;
+        setLightboxStatus(animationLightbox.error, true);
+      }
+      return;
+    }
     const reading = resultDetail?.preview;
     const card = reading?.id === data.id && reading.frame?.contentWindow === event.source ? reading : [...cards.values()].find(card => card.id === data.id && card.frame?.contentWindow === event.source);
     if (!card) return;

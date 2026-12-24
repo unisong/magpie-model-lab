@@ -104,6 +104,10 @@ export async function uiHarness({ bootstrap, detail, create, cleanup, open, open
   for (const element of [app, document.documentElement, ...elements.values()]) { element.ownerDocument = document; element._connected = true; }
   elements.get("favorite-drawer").append(...["drawer-backdrop", "drawer-back", "drawer-title", "drawer-tools", "drawer-close", "drawer-content", "drawer-status", "drawer-footer"].map(id => elements.get(id)));
   elements.get("confirm-dialog").append(...["confirm-title", "confirm-message", "confirm-cancel", "confirm-accept"].map(id => elements.get(id)));
+  if (elements.has("animation-lightbox")) {
+    elements.get("lightbox-stage").append(...["lightbox-canvas", "lightbox-pan-shield"].map(id => elements.get(id)));
+    elements.get("animation-lightbox").append(...["lightbox-backdrop", "lightbox-title", "lightbox-meta", "lightbox-zoom-out", "lightbox-zoom-fit", "lightbox-zoom-100", "lightbox-zoom-150", "lightbox-zoom-200", "lightbox-zoom-300", "lightbox-zoom-in", "lightbox-scale-readout", "lightbox-pan-toggle", "lightbox-replay", "lightbox-open-browser", "lightbox-close", "lightbox-stage", "lightbox-status"].map(id => elements.get(id)));
+  }
   const tabs = new Element(), window = { scrollY: 0, scrollTo({ top }) { this.scrollY = top; }, scrollBy({ top }) { this.scrollY += top; } };
   app.append(tabs); tabs.append(...["current", "fingerprint", "candy", "favorites", "history"].map(name => elements.get(`${name}-tab`)));
   let controller;

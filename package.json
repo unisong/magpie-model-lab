@@ -1,6 +1,6 @@
 {
   "name": "magpie-pelican-bench",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "description": "AI model evaluation for Magpie: multi-client identity (Codex/Claude Code), 7 HTML benchmark scenes, anti-memorization logic variants, scheduled fingerprint patrol, and auto theme. 模型实验室：多客户端身份、7 类 HTML 动画场景、防背题推理变体、定时指纹巡检与自动亮暗主题。",
   "type": "module",
   "main": "index.mjs",

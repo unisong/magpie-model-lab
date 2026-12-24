@@ -1242,3 +1242,70 @@ test("provider selection and Generate click reach the HTTP service, save HTML an
   assert.ok(preview.headers.get("content-security-policy").includes("connect-src 'none'"));
   assert.ok((await preview.text()).includes("pelican-preview"));
 });
+
+test("animation lightbox supports full-stage zoom, pan shield toggle, browser open, detail toolbar, and clean unload on close", async () => {
+  const opened = [];
+  const ui = await uiHarness({
+    bootstrap: boot([run]),
+    detail: async () => ({ ...run, html: FIXTURE_HTML, content: FIXTURE_HTML, previewUrl: `preview/${id}?key=test` }),
+    open: async value => { opened.push(value); return { opened: true }; },
+  });
+  await waitFor(() => ui.descendants(ui.elements.get("results"), "iframe").length === 1);
+
+  // 1. Open lightbox directly from completed animation card
+  const cardInspect = control(ui, "大图检视");
+  assert.ok(cardInspect && !cardInspect.hidden, "Completed animation card exposes direct lightbox inspect action");
+  cardInspect.focus();
+  await cardInspect.fire("click");
+  const lightbox = ui.elements.get("animation-lightbox");
+  assert.equal(lightbox.hidden, false);
+  const lbFrame = ui.descendants(ui.elements.get("lightbox-canvas"), "iframe")[0];
+  assert.ok(lbFrame, "Lightbox mounts its own sandboxed iframe");
+  assert.equal(lbFrame.getAttribute("sandbox"), "allow-scripts");
+  assert.equal(ui.elements.get("lightbox-zoom-fit").getAttribute("aria-pressed"), "true");
+
+  // 2. Zoom controls & pan shield toggle
+  await ui.elements.get("lightbox-zoom-200").fire("click");
+  assert.equal(ui.elements.get("lightbox-zoom-200").getAttribute("aria-pressed"), "true");
+  assert.equal(ui.elements.get("lightbox-canvas").style.width, "1920px");
+  assert.equal(ui.elements.get("lightbox-canvas").style.height, "1200px");
+  assert.ok(ui.elements.get("lightbox-scale-readout").textContent.includes("200%"));
+  await ui.elements.get("lightbox-zoom-in").fire("click");
+  assert.ok(ui.elements.get("lightbox-scale-readout").textContent.includes("225%"));
+  await ui.elements.get("lightbox-zoom-fit").fire("click");
+  assert.equal(ui.elements.get("lightbox-zoom-fit").getAttribute("aria-pressed"), "true");
+
+  assert.equal(ui.elements.get("lightbox-pan-shield").hidden, true, "Pan shield stays off by default so HTML scene remains interactive");
+  await ui.elements.get("lightbox-pan-toggle").fire("click");
+  assert.equal(ui.elements.get("lightbox-pan-shield").hidden, false);
+  assert.equal(ui.elements.get("lightbox-pan-toggle").getAttribute("aria-pressed"), "true");
+
+  // 3. Open in system browser from lightbox
+  await ui.elements.get("lightbox-open-browser").fire("click");
+  assert.deepEqual(opened, [id]);
+
+  // 4. Escape closes lightbox, unmounts iframe cleanly, and restores focus to opener
+  await lightbox.fire("keydown", { key: "Escape" });
+  assert.equal(lightbox.hidden, true);
+  assert.equal(ui.descendants(ui.elements.get("lightbox-canvas"), "iframe").length, 0, "Closing lightbox unmounts iframe for zero idle memory");
+  assert.equal(ui.document.activeElement, cardInspect);
+
+  // 5. Detail drawer preview bar exposes labeled 大图检视 and 在浏览器打开 buttons and hides them on source tab
+  await control(ui, "源码与详情").fire("click");
+  const panel = ui.elements.get("drawer-content");
+  const bar = ui.descendants(panel).find(el => el.className === "preview-inspect-bar");
+  assert.ok(bar && !bar.hidden);
+  const barButtons = ui.descendants(bar, "button");
+  const detailInspect = barButtons.find(el => ui.descendants(el, "span").some(s => s.textContent === "大图检视"));
+  const detailBrowser = barButtons.find(el => ui.descendants(el, "span").some(s => s.textContent === "在浏览器打开"));
+  assert.ok(detailInspect && detailBrowser);
+  await detailBrowser.fire("click");
+  assert.deepEqual(opened, [id, id]);
+  await detailInspect.fire("click");
+  assert.equal(lightbox.hidden, false);
+  await ui.elements.get("lightbox-close").fire("click");
+  assert.equal(lightbox.hidden, true);
+  assert.equal(ui.elements.get("favorite-drawer").hidden, false, "Closing lightbox keeps detail drawer open");
+  await drawerControl(ui, "HTML 源码").fire("click");
+  assert.equal(bar.hidden, true, "Preview inspect bar hides when viewing HTML source");
+});

@@ -19,6 +19,7 @@
     <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
     <symbol id="i-replay" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></symbol>
     <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 3h7v7m0-7L10 14M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/></symbol>
+    <symbol id="i-maximize" viewBox="0 0 24 24"><path d="M15 3h6v6m0-6-7 7M9 21H3v-6m0 6 7-7"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></symbol>
     <symbol id="i-edit" viewBox="0 0 24 24"><path d="m15 5 4 4M4 20l5-1L20 8a2.8 2.8 0 0 0-4-4L5 15l-1 5Z"/></symbol>
@@ -38,7 +39,7 @@
   </svg>
   <main class="app">
     <header class="app-header">
-      <div class="brand"><span class="brand-mark"><img src="icon.png" width="32" height="32" alt=""></span><h1>模型实验室</h1><span id="connection" class="connection" role="status" aria-label="正在连接" title="正在连接"></span><button id="release-notes" class="header-changelog" type="button" aria-haspopup="dialog" aria-label="查看 1.3.3 更新日志" title="更新日志"><span id="header-version">v1.3.3</span><span>更新日志</span></button></div>
+      <div class="brand"><span class="brand-mark"><img src="icon.png" width="32" height="32" alt=""></span><h1>模型实验室</h1><span id="connection" class="connection" role="status" aria-label="正在连接" title="正在连接"></span><button id="release-notes" class="header-changelog" type="button" aria-haspopup="dialog" aria-label="查看 1.3.4 更新日志" title="更新日志"><span id="header-version">v1.3.4</span><span>更新日志</span></button></div>
       <div class="header-actions app-actions">
         <button id="stop-all" class="danger header-stop" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg><span id="stop-all-label">停止检测</span></button>
         <div class="header-run-slot"><button id="generate" class="primary" type="button"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span id="generate-label">开始生成</span></button></div>
@@ -118,7 +119,7 @@
               <button id="manage-presets" type="button" aria-haspopup="dialog" hidden>添加 / 编辑方案</button>
             </div>
             <details id="plugin-location" class="settings-details" hidden><summary>插件加载路径</summary><p id="plugin-dir" class="path"></p></details>
-            <p class="advanced-meta">Model Lab <span id="version">1.3.3</span></p></div>
+            <p class="advanced-meta">Model Lab <span id="version">1.3.4</span></p></div>
           </details>
           <p id="experiment-estimate" class="help phase-estimate" role="status" hidden></p>
           </section>
@@ -192,5 +193,6 @@
   </main>
   <section id="favorite-drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden><button id="drawer-backdrop" class="drawer-backdrop" type="button" aria-label="关闭面板" tabindex="-1"></button><div class="drawer-sheet"><header class="drawer-header"><div><button id="drawer-back" class="back-button" type="button" hidden>返回</button><h2 id="drawer-title" tabindex="-1">自动测试设置</h2></div><div class="drawer-header-actions"><div id="drawer-tools"></div><button id="drawer-close" class="icon-button" type="button" aria-label="关闭面板"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div></header><div id="drawer-content" class="drawer-content"></div><p id="drawer-status" class="form-error" role="status" tabindex="-1" hidden></p><footer id="drawer-footer" class="drawer-footer"></footer></div></section>
   <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title"><h2 id="confirm-title">确认操作</h2><p id="confirm-message"></p><div class="confirm-actions"><button id="confirm-cancel" type="button">取消</button><button id="confirm-accept" class="danger" type="button">确认</button></div></dialog>
+  <section id="animation-lightbox" class="lightbox" role="dialog" aria-modal="true" aria-labelledby="lightbox-title" hidden><button id="lightbox-backdrop" class="lightbox-backdrop" type="button" aria-label="关闭大图检视" tabindex="-1"></button><div class="lightbox-sheet"><header class="lightbox-header"><div class="lightbox-heading"><h2 id="lightbox-title" tabindex="-1">大图检视</h2><span id="lightbox-meta" class="help"></span></div><div class="lightbox-controls"><div class="segments lightbox-zoom-group" role="group" aria-label="缩放比例"><button id="lightbox-zoom-out" type="button" aria-label="缩小" title="缩小 (-)">−</button><button id="lightbox-zoom-fit" type="button" aria-pressed="true" title="适应窗口 (0)">适应</button><button id="lightbox-zoom-100" type="button" aria-pressed="false" title="100% 原始尺寸 (1)">100%</button><button id="lightbox-zoom-150" type="button" aria-pressed="false" title="150% 放大">150%</button><button id="lightbox-zoom-200" type="button" aria-pressed="false" title="200% 细节放大 (2)">200%</button><button id="lightbox-zoom-300" type="button" aria-pressed="false" title="300% 细节放大">300%</button><button id="lightbox-zoom-in" type="button" aria-label="放大" title="放大 (+)">+</button></div><span id="lightbox-scale-readout" class="help lightbox-scale-readout" aria-live="polite"></span><button id="lightbox-pan-toggle" type="button" aria-pressed="false" title="开启后可在放大时拖拽移动视角（按住空格亦可临时拖移）；关闭时可直接点击动画内交互元素">抓手拖移</button><button id="lightbox-replay" type="button" title="从首帧重播动画 (R)"><svg class="icon" aria-hidden="true"><use href="#i-replay"/></svg><span>重播</span></button><button id="lightbox-open-browser" class="primary" type="button" title="在系统默认浏览器中以独立窗口打开此 HTML 预览"><svg class="icon" aria-hidden="true"><use href="#i-external"/></svg><span>在浏览器打开</span></button><button id="lightbox-close" class="icon-button" type="button" aria-label="关闭大图检视" title="关闭 (Esc)"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div></header><div id="lightbox-stage" class="lightbox-stage" tabindex="0" role="region" aria-label="动画大图舞台"><div id="lightbox-canvas" class="lightbox-canvas"></div><div id="lightbox-pan-shield" class="lightbox-pan-shield" hidden></div></div><p id="lightbox-status" class="help lightbox-status" role="status" hidden></p></div></section>
 </body>
 </html>
