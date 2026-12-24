@@ -7,6 +7,20 @@
 .selected-row .selected-identity-select { grid-column: auto; grid-row: auto; flex: 1; min-width: 0; height: 24px; padding: 1px 4px; font-size: var(--text-small); }
 .storage-retention { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: var(--text-small); padding: 2px 6px; min-height: 26px; white-space: nowrap; }
 .storage-retention .icon { width: 13px; height: 13px; }
+.fingerprint-ranking-section { margin: 12px 0 4px; padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-soft); }
+.fingerprint-ranking-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.fingerprint-ranking-heading h4 { margin: 0; font-size: var(--text-label); font-weight: 600; color: var(--fg); }
+.fingerprint-ranking-section .fingerprint-ranking { margin-bottom: 0; gap: 6px; }
+.fingerprint-ranking-section .ranking-row { display: grid; gap: 4px; padding: 6px 8px; border-radius: 6px; background: var(--surface); border: 1px solid var(--line); }
+.fingerprint-ranking-section .ranking-row[data-top="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.ranking-row-main { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.ranking-row-main > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.ranking-row[data-top="true"] .ranking-row-main > span:first-child { font-weight: 600; }
+.ranking-row-main > span:last-child { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 600; }
+.ranking-row[data-top="true"] .ranking-row-main > span:last-child { color: var(--accent); }
+.ranking-bar { height: 4px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.ranking-bar-fill { display: block; height: 100%; border-radius: 999px; background: var(--muted); }
+.ranking-row[data-top="true"] .ranking-bar-fill { background: var(--accent); }
 .batch-compare-trigger { flex: none; padding: 4px 6px; min-height: 28px; font-size: 11px; color: var(--accent); white-space: nowrap; }
 .batch-compare-trigger[data-tone="warning"] { color: var(--warning); }
 .batch-compare { display: grid; gap: 10px; min-width: 0; }

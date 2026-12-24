@@ -359,3 +359,70 @@ test("a provider-menu fingerprint action selects that provider only when sent by
   ui.message({ source: ui.parent, data: action });
   assert.equal(ui.elements.get("provider").value, "fixture"); assert.equal(ui.elements.get("fingerprint-tab").attributes["aria-selected"], "true");
 });
+
+test("fingerprint detail drawer places candidate model probability ranking above tabs and raw sample output", async () => {
+  const scored = {
+    ...fingerprint,
+    fingerprint: {
+      ...fingerprint.fingerprint,
+      prediction: "gpt-6.3-astra",
+      family: "GPT",
+      probability: 0.912,
+      verified: true,
+    },
+  };
+  const failedFp = {
+    ...fingerprint,
+    id: "22222222-2222-4222-8222-222222222229",
+    batchId: "22222222-2222-4222-8222-222222222229",
+    status: "error",
+    error: "upstream error",
+    fingerprint: { completed: 0, valid: 0, samples: [] },
+  };
+  const ui = await uiHarness({
+    bootstrap: boot([scored]),
+    detail: () => ({
+      ...details(scored.id),
+      analysis: {
+        decision: "scored",
+        family_prediction_name: "GPT",
+        probability: 0.912,
+        results: [
+          { model: "gpt-6.3-astra", display_name: "gpt-6.3-astra", probability: 0.912 },
+          { model: "gpt-6.2-astra", display_name: "gpt-6.2-astra", probability: 0.068 },
+          { model: "claude-opus-5-5", display_name: "claude-opus-5-5", probability: 0.02 },
+        ],
+      },
+    }),
+  });
+  await waitFor(() => buttons(ui, "fingerprint-results").length);
+  const disclose = buttons(ui, "fingerprint-results").find(item => item.attributes["aria-label"] === "指纹详情");
+  await disclose.fire("click");
+  const drawer = ui.elements.get("drawer-content");
+  await waitFor(() => ui.descendants(drawer).filter(el => el.className === "ranking-row").length === 3);
+  const children = drawer.children;
+  const rankingIdx = children.findIndex(el => el.className === "fingerprint-ranking-section");
+  const tabsIdx = children.findIndex(el => el.className === "segments reading-tabs");
+  const sourceIdx = children.findIndex(el => el.tagName === "PRE" && el.className === "source-view");
+  assert.ok(rankingIdx >= 0, "fingerprint detail must render a ranking section");
+  assert.equal(children[rankingIdx].hidden, false);
+  assert.ok(rankingIdx < tabsIdx, "ranking section must appear before detail tabs");
+  assert.ok(rankingIdx < sourceIdx, "ranking section must appear before raw sample output");
+  const rows = ui.descendants(children[rankingIdx]).filter(el => el.className === "ranking-row");
+  assert.equal(rows[0].dataset.top, "true");
+  assert.ok(rows[0].children[0].children[0].textContent.includes("1. gpt-6.3-astra"));
+  assert.equal(rows[0].children[0].children[1].textContent, "91.2%");
+  assert.equal(rows[1].children[0].children[1].textContent, "6.8%");
+  await ui.elements.get("drawer-close").fire("click");
+
+  // Failed run with no candidates keeps ranking section hidden
+  const uiFailed = await uiHarness({
+    bootstrap: boot([failedFp]),
+    detail: () => ({ ...failedFp, samples: [], challenges: [], analysis: null }),
+  });
+  await waitFor(() => buttons(uiFailed, "fingerprint-results").length);
+  await buttons(uiFailed, "fingerprint-results").find(item => item.attributes["aria-label"] === "指纹详情").fire("click");
+  await waitFor(() => uiFailed.elements.get("drawer-content").children.some(el => el.className === "fingerprint-ranking-section"));
+  const failedSection = uiFailed.elements.get("drawer-content").children.find(el => el.className === "fingerprint-ranking-section");
+  assert.equal(failedSection.hidden, true);
+});

@@ -1491,7 +1491,18 @@ import { createChangelog } from './changelog.mjs';
     detail.stats = makeStats(detail, kind === "fingerprint" ? "首次响应" : "首次正文");
     detail.parameters = node("p", "help detail-evidence"); detail.file = node("p", "path");
     detail.insights = createResultInsights(document, { onSource: openSourceRecord, timeZone: historyTimeZone });
-    content.append(node("h3", "detail-name", name), metadata, detail.usage, detail.insights.root, tabs);
+    content.append(node("h3", "detail-name", name), metadata, detail.usage, detail.insights.root);
+    if (kind === "fingerprint") {
+      detail.rankingSection = node("section", "fingerprint-ranking-section");
+      detail.rankingSection.hidden = true;
+      const rankingHeading = node("div", "fingerprint-ranking-heading");
+      detail.rankingMeta = node("span", "help");
+      rankingHeading.append(node("h4", "", "候选模型比例"), detail.rankingMeta);
+      detail.ranking = node("div", "fingerprint-ranking");
+      detail.rankingSection.append(rankingHeading, detail.ranking);
+      content.append(detail.rankingSection);
+    }
+    content.append(tabs);
     if (detail.gifPanel) content.append(detail.gifPanel);
     detail.progressView = createRunProgressView(document, { readState: () => {
       const current = runs.get(id); return current ? { run: current, timings: runtimeClock.read(current), noticesEnabled: settingsUI.snapshot().progressNotice.enabled, connected: progressConnected } : null;
@@ -1533,7 +1544,6 @@ import { createChangelog } from './changelog.mjs';
     if (!fromError) content.append(failure || message);
     detail.retry = button("重试读取", () => { run.loadError = ""; return renderResultDetail(); });
     content.append(detail.retry);
-    if (kind === "fingerprint") { detail.ranking = node("div", "fingerprint-ranking"); content.append(detail.ranking); }
     if (notesAvailable) { detail.notes = notesUI.open(id); content.append(detail.notes.root); }
     content.append(detail.stats, detail.parameters, detail.file);
     if (!card && kind === "candy") {
@@ -1719,10 +1729,31 @@ import { createChangelog } from './changelog.mjs';
       const info = run.fingerprint || {};
       output = mode === "route" ? JSON.stringify((run.samples || []).map(sample => sample.provenance || {}), null, 2) : mode === "analysis" ? (run.analysis ? JSON.stringify(run.analysis, null, 2) : "") :
         (run.samples || []).map((sample, index) => `采样 ${index + 1} · ${sample.count ?? "—"}/${sample.expected_count ?? run.challenges?.[index]?.expected_count ?? "—"} · ${sampleStates[sample.state] || "状态不可用"}${sample.retryCount > 0 ? ` · 已重试 ${sample.retryCount} 次` : ""}\n${sample.raw_text || "暂无回答"}${sample.error ? "\n" + sample.error : ""}`).join("\n\n");
-      if (run.analysis !== detail.renderedAnalysis) {
-        detail.renderedAnalysis = run.analysis; detail.ranking.replaceChildren();
-        for (const [index, item] of (run.analysis?.results || []).slice(0, 5).entries()) { const row = node("div", "ranking-row"), name = item.display_name || item.model || "未命名候选"; row.title = item.model || name;
-          row.append(node("span", "", `${index + 1}. ${name}`), node("span", "", Number.isFinite(item.probability) ? `${(item.probability * 100).toFixed(1)}%` : Number.isFinite(item.score) ? `分数 ${item.score.toFixed(2)}` : "—")); detail.ranking.append(row); }
+      const results = Array.isArray(run.analysis?.results) && run.analysis.results.length
+        ? run.analysis.results.slice(0, 5)
+        : info.prediction ? [{ model: info.prediction, display_name: info.prediction, probability: info.probability }] : [];
+      const rankingMeta = [run.analysis?.family_prediction_name || info.family || "", info.verified ? "路由已核实" : info.prediction || results.length ? "路由未核实" : ""].filter(Boolean).join(" · ");
+      const rankingKey = JSON.stringify([Boolean(run.analysis), results.map(item => [item.model, item.display_name, item.probability, item.score]), rankingMeta]);
+      if (rankingKey !== detail.renderedRankingKey) {
+        detail.renderedRankingKey = rankingKey;
+        detail.ranking.replaceChildren();
+        text(detail.rankingMeta, rankingMeta);
+        for (const [index, item] of results.entries()) {
+          const row = node("div", "ranking-row"), name = item.display_name || item.model || "未命名候选";
+          row.title = item.model || name;
+          if (index === 0) row.dataset.top = "true";
+          const pct = Number.isFinite(item.probability) ? Math.max(0, Math.min(100, item.probability * 100)) : null;
+          const line = node("div", "ranking-row-main");
+          line.append(node("span", "", `${index + 1}. ${name}`), node("span", "", pct !== null ? `${pct.toFixed(1)}%` : Number.isFinite(item.score) ? `分数 ${item.score.toFixed(2)}` : "—"));
+          row.append(line);
+          if (pct !== null) {
+            const track = node("div", "ranking-bar"); track.setAttribute("aria-hidden", "true");
+            const fill = node("span", "ranking-bar-fill"); fill.style.width = `${pct.toFixed(1)}%`;
+            track.append(fill); row.append(track);
+          }
+          detail.ranking.append(row);
+        }
+        detail.rankingSection.hidden = !results.length;
       }
       const probability = info.probability == null ? "概率不可用" : `库内概率 ${(info.probability * 100).toFixed(1)}%`;
       text(detail.parameters, `${parameters} · ${run.api || "自动接口"}${identitySuffix}${retrySuffix}\n${probability} · ${info.verified ? "路由已核实" : "路由未核实"}\n参考库 ${run.bank?.builtAt || "—"}\n${run.bank?.sha256 || ""}\n候选仅供参考库内比较，不能证明模型身份。`);
