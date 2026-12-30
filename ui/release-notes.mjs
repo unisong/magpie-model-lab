@@ -1,6 +1,15 @@
 export const releaseNotes = [
   {
-    version: '1.3.5', date: '2026-12-24',
+    version: '1.3.6', date: '2026-12-30',
+    url: 'https://github.com/unisong/magpie-model-lab/releases/tag/v1.3.6',
+    summary: '修复模型指纹「横向对比」在多站点降智或含不完整部分结果时将真实命中目标模型的站点误判为「候选偏离」的问题，并升级为结合已加载参考库与中转模型名归一化的四级目标基准判定。',
+    sections: [{ heading: '修复', items: [
+      '指纹横向对比目标基准与偏离误判修复：改为先按归一化被测模型分组隔离（避免混选多模型跨组互判），仅允许 3/3 完整评分（scored）结果参与多数投票，不再让不完整采样（partial）凑出虚假多数基准；当同组内存在 scored 或 partial 结果命中被测目标模型，或已加载参考库（快照 SHA-256 一致）包含所测目标模型时，以目标模型为基准（汇总显示「偏离目标(...)」），确保命中目标的站点始终显示绿色「已完成」，而降智站点按采样完整性明确区分「候选偏离」与「部分偏离」，全批降智同样准确告警；仅对未入库新模型或自定义别名安全回退至 scored 多数表决。',
+      '中转装饰模型名归一化：识别并剥离常见中转通道前后缀装饰（如 抗截断-、:bonus、-highspeed、-cc-format、-a、-1 与 8 位日期后缀）及参考库联合标签（如 gpt-6-astra/6.1-sol），同时严格保留 -flash / -pro / -lite / gpt-4o / step-1 等真实模型档位与版本区分，确保同模型跨站点正确归组与比对。',
+    ] }],
+  },
+  {
+    version: '1.3.5', date: '2026-12-24', publishedAt: '2026-12-24T09:29:30Z',
     url: 'https://github.com/unisong/magpie-model-lab/releases/tag/v1.3.5',
     summary: '扩展瞬时重试对上游 HTTP/2 及中转流式中断的覆盖，并修复网关流式断流在卡片与详情中被退化归类为通用「请求失败」的问题。',
     sections: [{ heading: '优化', items: [

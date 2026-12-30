@@ -8,23 +8,195 @@ const fmtNum = value => value == null || !Number.isFinite(Number(value)) ? "—"
 const totalTokens = run => run?.tokens?.total ?? run?.usage?.total_tokens ?? null;
 const elapsedOf = run => isActive(run) && run.startedAt ? Math.max(0, Date.now() - Date.parse(run.startedAt)) : run?.elapsedMs ?? null;
 
-function majorityPrediction(members) {
-  const counts = new Map();
-  for (const run of members) {
-    if (run.kind !== "fingerprint" || isActive(run)) continue;
-    const pred = run.fingerprint?.prediction;
-    if (!pred) continue;
-    counts.set(pred, (counts.get(pred) || 0) + 1);
-  }
-  let best = "", bestCount = 0, tied = false;
-  for (const [pred, count] of counts) {
-    if (count > bestCount) { best = pred; bestCount = count; tied = false; }
-    else if (count === bestCount) { tied = true; }
-  }
-  return bestCount >= 2 && !tied ? best : "";
+function canonicalModelKey(value) {
+  if (typeof value !== "string") return "";
+  return value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "");
 }
 
-function rowOutcome(run, majority) {
+function cleanRelayDecorators(raw) {
+  if (typeof raw !== "string") return "";
+  let text = raw.trim()
+    .replace(/^(?:\[[^\]]+\]|【[^】]+】|\([^)]+\)|（[^）]+）)\s*/g, "")
+    .replace(/^[\u4e00-\u9fff]+[-_\s]+(?=[a-z0-9][a-z0-9._-]{3,})/i, "")
+    .replace(/:[^:/]+$/, "");
+  let prev = "";
+  while (text && text !== prev) {
+    prev = text;
+    text = text
+      .replace(/[-_\s]+(?:cc[-_\s]?format|highspeed|high[-_\s]?speed|nothinking|no[-_\s]?thinking|thinking|online|search|latest|free|vip|bonus|1m|200k)$/i, "")
+      .replace(/(?<=\d)[-_\s]+[a-np-z]$/i, "")
+      .replace(/^(.+\d.*[-_\s][a-z]{3,})[-_\s]?1$/i, "$1")
+      .trim();
+  }
+  return text;
+}
+
+function stripProviderPrefix(model, provider) {
+  if (typeof model !== "string") return "";
+  const trimmed = model.trim();
+  if (!trimmed) return "";
+  if (typeof provider === "string" && provider && trimmed.startsWith(`${provider}/`)) {
+    return trimmed.slice(provider.length + 1);
+  }
+  const slash = trimmed.indexOf("/");
+  return slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
+}
+
+function stripProviderSuffix(name, providerName) {
+  if (typeof name !== "string") return "";
+  const trimmed = name.trim();
+  if (!trimmed) return "";
+  if (typeof providerName === "string" && providerName && trimmed.endsWith(` · ${providerName}`)) {
+    return trimmed.slice(0, -(providerName.length + 3)).trim();
+  }
+  return trimmed.split(" · ")[0].trim();
+}
+
+function addModelKeyVariants(target, raw, includeDecorated = true) {
+  const key = canonicalModelKey(raw);
+  if (!key) return;
+  target.add(key);
+  const withoutDate = key.replace(/-20\d{6}$/, "");
+  if (withoutDate && withoutDate !== key) target.add(withoutDate);
+  if (includeDecorated) {
+    const cleaned = cleanRelayDecorators(raw);
+    if (cleaned && cleaned !== raw) addModelKeyVariants(target, cleaned, false);
+  }
+}
+
+function requestedModelCandidates(run) {
+  const keys = new Set();
+  const bare = stripProviderPrefix(run?.model, run?.provider).replace(/:[^:/]+$/, "");
+  if (bare) {
+    addModelKeyVariants(keys, bare, true);
+    const segments = bare.split("/").filter(Boolean);
+    if (segments.length > 1) addModelKeyVariants(keys, segments[segments.length - 1], true);
+  }
+  const label = stripProviderSuffix(run?.modelName, run?.providerName);
+  if (label) addModelKeyVariants(keys, label, true);
+  return keys;
+}
+
+function predictionCandidates(prediction) {
+  const keys = new Set();
+  if (typeof prediction !== "string" || !prediction.trim()) return keys;
+  addModelKeyVariants(keys, prediction, false);
+  if (prediction.includes("/")) {
+    const parts = prediction.split("/").map(part => part.trim()).filter(Boolean);
+    const familyPrefix = parts[0]?.match(/^([a-z]+)[-_]/i)?.[1] || "";
+    for (const part of parts) {
+      addModelKeyVariants(keys, part, false);
+      if (familyPrefix && /^\d/.test(part)) addModelKeyVariants(keys, `${familyPrefix}-${part}`, false);
+    }
+  }
+  return keys;
+}
+
+export function predictionMatchesRequestedModel(run, prediction) {
+  const predKeys = predictionCandidates(prediction);
+  if (!predKeys.size) return false;
+  const reqKeys = requestedModelCandidates(run);
+  for (const key of predKeys) if (reqKeys.has(key)) return true;
+  return false;
+}
+
+function matchedBankModelsForRun(run, bankModels) {
+  if (!Array.isArray(bankModels) || !bankModels.length) return [];
+  return bankModels.filter(bm => predictionMatchesRequestedModel(run, bm));
+}
+
+function modelGroupKey(run, bankModels = []) {
+  if (Array.isArray(bankModels) && bankModels.length) {
+    const matched = matchedBankModelsForRun(run, bankModels);
+    if (matched.length === 1) return `bank:${canonicalModelKey(matched[0])}`;
+  }
+  const bare = stripProviderPrefix(run?.model, run?.provider).replace(/:[^:/]+$/, "");
+  if (bare) {
+    const segments = bare.split("/").filter(Boolean);
+    const cleaned = cleanRelayDecorators(segments[segments.length - 1] || bare);
+    const key = canonicalModelKey(cleaned).replace(/-20\d{6}$/, "");
+    if (key) return key;
+  }
+  const label = cleanRelayDecorators(stripProviderSuffix(run?.modelName, run?.providerName));
+  return canonicalModelKey(label).replace(/-20\d{6}$/, "");
+}
+
+function isCompletedFingerprint(run) {
+  return Boolean(
+    run &&
+    run.kind === "fingerprint" &&
+    run.status === "completed" &&
+    !run.fingerprint?.mismatch &&
+    run.routing?.verification !== "mismatch" &&
+    run.fingerprint?.prediction,
+  );
+}
+
+function pickTopPrediction(voters) {
+  const stats = new Map();
+  for (const run of voters) {
+    const pred = run.fingerprint.prediction;
+    const prob = Number.isFinite(run.fingerprint.probability) ? run.fingerprint.probability : -1;
+    const prev = stats.get(pred) || { count: 0, maxProb: -1 };
+    prev.count++;
+    if (prob > prev.maxProb) prev.maxProb = prob;
+    stats.set(pred, prev);
+  }
+  let best = "", bestCount = 0, bestProb = -1, tied = false;
+  for (const [pred, info] of stats) {
+    if (info.count > bestCount) { best = pred; bestCount = info.count; bestProb = info.maxProb; tied = false; }
+    else if (info.count === bestCount) {
+      tied = true;
+      if (info.maxProb > bestProb) { best = pred; bestProb = info.maxProb; }
+    }
+  }
+  return { best, bestCount, tied };
+}
+
+export function fingerprintBaselines(members, bankInfo = null) {
+  const bankModels = Array.isArray(bankInfo?.models) ? bankInfo.models : Array.isArray(bankInfo) ? bankInfo : [];
+  const bankSha = typeof bankInfo?.sha256 === "string" ? bankInfo.sha256 : "";
+  const groups = new Map();
+  for (const run of members) {
+    if (!isCompletedFingerprint(run)) continue;
+    const key = modelGroupKey(run, bankModels);
+    let list = groups.get(key);
+    if (!list) { list = []; groups.set(key, list); }
+    list.push(run);
+  }
+  const baselines = new Map();
+  for (const [key, completed] of groups) {
+    const scored = completed.filter(run => run.fingerprint?.decision === "scored");
+    const partial = completed.filter(run => run.fingerprint?.decision === "partial");
+    const scoredTarget = scored.filter(run => predictionMatchesRequestedModel(run, run.fingerprint.prediction));
+    if (scoredTarget.length) {
+      const { best } = pickTopPrediction(scoredTarget);
+      if (best) baselines.set(key, { prediction: best, source: "target" });
+      continue;
+    }
+    const partialTarget = partial.filter(run => predictionMatchesRequestedModel(run, run.fingerprint.prediction));
+    if (partialTarget.length) {
+      const { best } = pickTopPrediction(partialTarget);
+      if (best) baselines.set(key, { prediction: best, source: "target" });
+      continue;
+    }
+    if (bankModels.length) {
+      const compatible = completed.filter(run => !bankSha || !run.bank?.sha256 || run.bank.sha256 === bankSha);
+      if (compatible.length) {
+        const matched = bankModels.filter(bm => compatible.some(run => predictionMatchesRequestedModel(run, bm)));
+        if (matched.length === 1) {
+          baselines.set(key, { prediction: matched[0], source: "target" });
+          continue;
+        }
+      }
+    }
+    const { best, bestCount, tied } = pickTopPrediction(scored);
+    if (bestCount >= 2 && !tied) baselines.set(key, { prediction: best, source: "majority" });
+  }
+  return baselines;
+}
+
+function rowOutcome(run, baseline) {
   const diagnostic = failureInfo(run);
   if (isActive(run)) {
     if (run.kind === "fingerprint") {
@@ -42,13 +214,16 @@ function rowOutcome(run, majority) {
     const info = run.fingerprint || {};
     const pred = info.prediction || (info.decision === "unscorable" ? "无法评分" : "—");
     const prob = Number.isFinite(info.probability) ? ` ${(info.probability * 100).toFixed(1)}%` : "";
-    const drift = Boolean(majority && info.prediction && info.prediction !== majority);
+    const matchesTarget = Boolean(info.prediction && predictionMatchesRequestedModel(run, info.prediction));
+    const drift = Boolean(baseline && info.prediction && info.prediction !== baseline.prediction && !matchesTarget);
+    const partial = info.decision === "partial";
     return {
       text: `${pred}${prob}`,
-      status: drift ? "候选偏离" : info.decision === "partial" ? "部分结果" : "已完成",
+      status: drift ? (partial ? "部分偏离" : "候选偏离") : partial ? "部分结果" : "已完成",
       tone: drift ? "warning" : "success",
-      rank: drift ? 0.5 : 2,
+      rank: drift ? (partial ? 0.75 : 0.5) : partial ? 1.5 : 2,
       drift,
+      baseline: drift ? baseline : null,
     };
   }
   if (run.kind === "candy") {
@@ -63,7 +238,7 @@ function rowOutcome(run, majority) {
   return { text: run.hasHTML ? "HTML 已就绪" : "已完成", status: "已完成", tone: "success", rank: 2 };
 }
 
-export function createBatchCompare(document, { resultNames, onSelect, openDrawer, closeDrawer, footerHost, onOpenChange } = {}) {
+export function createBatchCompare(document, { resultNames, bankInfo, onSelect, openDrawer, closeDrawer, footerHost, onOpenChange } = {}) {
   const node = (tag, className = "", value) => {
     const el = document.createElement(tag);
     if (className) el.className = className;
@@ -122,14 +297,33 @@ export function createBatchCompare(document, { resultNames, onSelect, openDrawer
   function computeSummary() {
     if (currentMembers.length < 2) return null;
     const hasFingerprint = currentMembers.some(run => run.kind === "fingerprint");
-    const majority = hasFingerprint ? majorityPrediction(currentMembers) : "";
-    const rows = currentMembers.map((run, order) => ({ run, order, outcome: rowOutcome(run, majority) }));
+    const resolvedBank = hasFingerprint ? (typeof bankInfo === "function" ? bankInfo() : bankInfo) : null;
+    const bankModels = Array.isArray(resolvedBank?.models) ? resolvedBank.models : Array.isArray(resolvedBank) ? resolvedBank : [];
+    const baselines = hasFingerprint ? fingerprintBaselines(currentMembers, resolvedBank) : new Map();
+    const rows = currentMembers.map((run, order) => ({
+      run,
+      order,
+      outcome: rowOutcome(run, run.kind === "fingerprint" ? baselines.get(modelGroupKey(run, bankModels)) || null : null),
+    }));
     const done = rows.filter(r => !isActive(r.run)).length;
     const abnormal = rows.filter(r => !isActive(r.run) && r.outcome.tone === "error").length;
-    const drift = rows.filter(r => r.outcome.drift).length;
+    const driftRows = rows.filter(r => r.outcome.drift);
+    const drift = driftRows.length;
     const parts = [`${rows.length} 份`, `${done} 已结束`];
     if (abnormal) parts.push(`${abnormal} 异常`);
-    if (drift) parts.push(`${drift} 偏离多数(${majority})`);
+    if (drift) {
+      const uniqueBaselines = new Map();
+      for (const item of driftRows) {
+        const b = item.outcome.baseline;
+        if (b) uniqueBaselines.set(`${b.source}:${b.prediction}`, b);
+      }
+      if (uniqueBaselines.size === 1) {
+        const [only] = uniqueBaselines.values();
+        parts.push(`${drift} 偏离${only.source === "target" ? "目标" : "多数"}(${only.prediction})`);
+      } else {
+        parts.push(`${drift} 候选偏离`);
+      }
+    }
     const summaryText = `横向对比 · ${parts.join(" · ")}`;
     button.hidden = false;
     const label = drift ? `横向对比 · ${drift} 偏离` : "横向对比";
@@ -137,7 +331,7 @@ export function createBatchCompare(document, { resultNames, onSelect, openDrawer
     if (drift) button.dataset.tone = "warning"; else delete button.dataset.tone;
     button.title = summaryText;
     button.setAttribute("aria-label", summaryText);
-    return { hasFingerprint, majority, rows, summaryText };
+    return { hasFingerprint, baselines, rows, summaryText };
   }
 
   function renderTable(computed) {
@@ -181,6 +375,11 @@ export function createBatchCompare(document, { resultNames, onSelect, openDrawer
       const statusCell = node("td", "batch-compare-status");
       const badge = node("span", "batch-compare-badge", statusText);
       badge.dataset.tone = outcome.tone;
+      if (outcome.drift && outcome.baseline) {
+        badge.title = outcome.baseline.source === "target"
+          ? `与目标模型基准 ${outcome.baseline.prediction} 不一致`
+          : `与同批多数候选 ${outcome.baseline.prediction} 不一致`;
+      }
       statusCell.append(badge);
       tr.append(nameCell, resultCell, firstCell, elapsedCell, tokenCell, statusCell);
       tbody.append(tr);

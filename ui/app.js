@@ -48,7 +48,7 @@ import { createChangelog } from './changelog.mjs';
   const sampleStates = { queued: "排队中", waiting: "等待响应", streaming: "采样中", complete: "已完成", truncated: "已截取", failed: "失败", cancelled: "已取消" };
   const active = (run) => ["queued", "running"].includes(run.status);
   let defaults = "", activeView = "current", batchCleanup = false, openDataDir = false, cleaning = false, streaming = false, reconnecting = false, renderFrame = null;
-  let executionView = "current", creating = false, addingFavorites = false, fingerprintAvailable = false, batchCancel = false, cancelAllAvailable = false, stoppingAll = false, batchExport = false, retestAvailable = false, bankUpdating = false, cachedAccounts = [], accountsLoaded = false, accountsLoading = false;
+  let executionView = "current", creating = false, addingFavorites = false, fingerprintAvailable = false, batchCancel = false, cancelAllAvailable = false, stoppingAll = false, batchExport = false, retestAvailable = false, bankUpdating = false, currentBankInfo = { sha256: "", models: [] }, cachedAccounts = [], accountsLoaded = false, accountsLoading = false;
   const concurrencyDrafts = { current: "2", fingerprint: "3", candy: "3" };
   const rememberedEfforts = { pelican: {}, candy: {}, fingerprint: {} };
   let providerClientIdentities = {}, providerIdentityRevision = -1;
@@ -883,6 +883,7 @@ import { createChangelog } from './changelog.mjs';
       view.retest = makeBatchRetest(true);
       view.compare = createBatchCompare(document, {
         resultNames,
+        bankInfo: () => currentBankInfo,
         openDrawer: (...args) => favoritesUI.openDrawer(...args),
         closeDrawer: () => favoritesUI.closeDrawer(),
         footerHost: () => $("drawer-footer"),
@@ -1032,6 +1033,7 @@ import { createChangelog } from './changelog.mjs';
         const retest = makeBatchRetest(true);
         const compare = createBatchCompare(document, {
           resultNames,
+          bankInfo: () => currentBankInfo,
           openDrawer: (...args) => favoritesUI.openDrawer(...args),
           closeDrawer: () => favoritesUI.closeDrawer(),
           footerHost: () => $("drawer-footer"),
@@ -2264,6 +2266,13 @@ import { createChangelog } from './changelog.mjs';
   });
   function renderBank(value) {
     const ready = value?.state === "ready";
+    const nextBankInfo = ready
+      ? (Array.isArray(value.models)
+        ? { sha256: value.meta?.sha256 || "", models: value.models }
+        : (value.meta?.sha256 && value.meta.sha256 === currentBankInfo.sha256 ? currentBankInfo : { sha256: value.meta?.sha256 || "", models: [] }))
+      : { sha256: "", models: [] };
+    const bankInfoChanged = nextBankInfo.sha256 !== currentBankInfo.sha256 || nextBankInfo.models.length !== currentBankInfo.models.length;
+    currentBankInfo = nextBankInfo;
     $("bank-status").dataset.state = value?.state || "missing";
     text($("bank-status"), bankUpdating ? "正在更新参考库…" : ready ? `参考库就绪 · ${value.meta?.modelCount || 0} 模型${value?.checkError ? " · 检查失败" : value?.error ? " · 更新失败" : ""}` : "参考库未下载");
     const checkTime = time => new Date(time).toLocaleString();
@@ -2274,6 +2283,10 @@ import { createChangelog } from './changelog.mjs';
     if (typeof value?.updateAvailable === "boolean") $("bank-update-badge").hidden = !value.updateAvailable;
     const available = !$("bank-update-badge").hidden;
     $("bank-refresh").setAttribute("aria-label", available ? "有更新，更新参考库" : ready ? "更新参考库" : "下载参考库"); $("bank-refresh").title = available ? "上游参考库有更新，点击下载" : ready ? "更新参考库" : "下载参考库";
+    if (bankInfoChanged) {
+      for (const name of ["current", "fingerprint", "candy", "history"]) refreshBatchCompare(name);
+      for (const view of Object.values(views)) for (const entry of view.recentItems?.values() || []) entry.compare?.update(entry.runs);
+    }
   }
   $("bank-refresh").addEventListener("click", async () => {
     if (!fingerprintAvailable || bankUpdating) return;

@@ -7,7 +7,7 @@ import { Gateway } from '../lib/gateway.mjs';
 import { Settings } from '../lib/settings.mjs';
 import { ConfigTransfer } from '../lib/config-transfer.mjs';
 import { Favorites } from '../lib/favorites.mjs';
-import { createBatchCompare } from '../ui/batch-compare.mjs';
+import { createBatchCompare, fingerprintBaselines, predictionMatchesRequestedModel } from '../ui/batch-compare.mjs';
 import { createBatchRetest } from '../ui/batch-retest.mjs';
 import { summary } from '../lib/result.mjs';
 import { temporary, waitFor } from './helpers.mjs';
@@ -192,6 +192,144 @@ test('batch-compare opens in reading drawer from trigger button, highlights majo
   await driftRow.fire('click');
   assert.equal(drawerOpen, false, 'clicking a row closes the comparison drawer');
   assert.equal(picked, 'r3');
+});
+
+test('batch-compare prefers target-matched scored fingerprint over downgraded majority and excludes partial runs from baseline votes', async t => {
+  // Unit checks for requested-model vs bank display_name normalization
+  assert.equal(predictionMatchesRequestedModel({ model: 'keyruo/gpt-6.3-astra', provider: 'keyruo', modelName: 'GPT-6.3 Astra · KeyRuo' }, 'gpt-6.3-astra'), true);
+  assert.equal(predictionMatchesRequestedModel({ model: 'keyruo/gpt-6.3-astra', provider: 'keyruo', modelName: 'GPT-6.3 Astra · KeyRuo' }, 'gpt-6.2-sol'), false);
+  assert.equal(predictionMatchesRequestedModel({ model: 'xingchiapi/claude-opus-5-5', provider: 'xingchiapi', modelName: 'Claude Opus 5.5 · 星驰' }, 'claude-opus-5.5'), true);
+  assert.equal(predictionMatchesRequestedModel({ model: 'site/deepseek-ai/DeepSeek-V4.1-Flash-1017', provider: 'site' }, 'deepseek-v4.1-flash-1017'), true);
+  assert.equal(predictionMatchesRequestedModel({ model: 'site/deepseek-v4.1-flash-1214:bonus', provider: 'site' }, 'deepseek-v4.1-flash-1214'), true);
+  assert.equal(predictionMatchesRequestedModel({ model: 'site/gpt-6.1-sol', provider: 'site' }, 'gpt-6-astra/6.1-sol'), true);
+  assert.equal(predictionMatchesRequestedModel({ model: 'site/gpt-6-astra', provider: 'site' }, 'gpt-6-astra/6.1-sol'), true);
+  assert.equal(predictionMatchesRequestedModel({ model: 'site/gpt-6.3-astra', provider: 'site' }, 'gpt-6-astra/6.1-sol'), false);
+  // Relay-decorated model IDs / labels & negative tier guards
+  assert.equal(predictionMatchesRequestedModel({ model: '77625/抗截断-gemini-4-neon', provider: '77625', modelName: '抗截断-gemini-4-neon · 77625' }, 'gemini-4-neon'), true);
+  assert.equal(predictionMatchesRequestedModel({ model: 'ag-linux/gemini-4-neon1', provider: 'ag-linux', modelName: 'Gemini 4 Neon 1 · Ag-Linux' }, 'gemini-4-neon'), true);
+  assert.equal(predictionMatchesRequestedModel({ model: 'any/gemini-4-neon-cc-format', provider: 'any', modelName: 'gemini-4-neon-cc-format · Any' }, 'gemini-4-neon'), true);
+  assert.equal(predictionMatchesRequestedModel({ model: 'workbuddy/minimax-m4-highspeed', provider: 'workbuddy', modelName: 'MiniMax-M4-Highspeed · WorkBuddy' }, 'minimax-m4'), true);
+  assert.equal(predictionMatchesRequestedModel({ model: 'other/claude-opus-5-5-a', provider: 'other', modelName: 'claude-opus-5-5-a · Other' }, 'claude-opus-5.5'), true);
+  assert.equal(predictionMatchesRequestedModel({ model: 'dated/claude-opus-5-5-20260514', provider: 'dated', modelName: 'claude-opus-5-5-20260514 · Dated' }, 'claude-opus-5.5'), true);
+  assert.equal(predictionMatchesRequestedModel({ model: 'llm/glm-5.3', provider: 'llm' }, 'glm-5.3-flash'), false);
+  assert.equal(predictionMatchesRequestedModel({ model: 'llm/glm-5.4-flash', provider: 'llm' }, 'glm-5.4'), false);
+  assert.equal(predictionMatchesRequestedModel({ model: 'site/step-1', provider: 'site' }, 'step'), false);
+  assert.equal(predictionMatchesRequestedModel({ model: 'site/gpt-4o', provider: 'site' }, 'gpt-4o'), true);
+  assert.equal(predictionMatchesRequestedModel({ model: 'site/gpt-4o', provider: 'site' }, 'gpt-4'), false);
+
+  const ui = await uiHarness({ bootstrap: { models: [], runs: [], defaultPrompt: 'test' } });
+  t.after(() => ui.closeStream());
+  await waitFor(() => !ui.elements.get('generate').disabled);
+
+  let drawerOpen = false, disposeFn = null, activeBankInfo = { sha256: '', models: [] };
+  const drawerContent = ui.elements.get('drawer-content');
+  const drawerFooter = ui.elements.get('drawer-footer');
+  const compare = createBatchCompare(ui.document, {
+    resultNames: run => [run.modelName.split(' · ')[0], run.providerName],
+    bankInfo: () => activeBankInfo,
+    openDrawer: (_title, _origin, _mode, dispose) => {
+      drawerOpen = true; disposeFn = dispose;
+      drawerContent.replaceChildren(); drawerFooter.replaceChildren();
+      return drawerContent;
+    },
+    closeDrawer: () => {
+      if (!drawerOpen) return;
+      drawerOpen = false;
+      const fn = disposeFn; disposeFn = null;
+      fn?.();
+      drawerContent.replaceChildren(); drawerFooter.replaceChildren();
+    },
+    footerHost: () => drawerFooter,
+  });
+
+  // Scenario 1: Exact reproduction of the screenshot (1 scored target match vs 1 scored + 2 partial downgraded)
+  const base = { batchId: 'b-fp', kind: 'fingerprint', createdAt: '2026-12-30T11:41:36Z', status: 'completed' };
+  const linxi = { ...base, id: 'linxi', model: 'k40/gpt-6.3-astra', provider: 'k40', modelName: 'GPT-6.3 Astra · 林夕', providerName: '林夕', fingerprint: { prediction: 'gpt-6.2-sol', probability: 0.7, decision: 'scored' } };
+  const fuli = { ...base, id: 'fuli', model: 'apifuli/gpt-6.3-astra', provider: 'apifuli', modelName: 'GPT-6.3 Astra · 福利站', providerName: '福利站', fingerprint: { prediction: 'gpt-6.2-sol', probability: null, decision: 'partial' } };
+  const fangzhou = { ...base, id: 'fangzhou', model: 'ai-2/gpt-6.3-astra', provider: 'ai-2', modelName: 'GPT-6.3 Astra · 方舟AI', providerName: '方舟AI', fingerprint: { prediction: 'gpt-6.2-sol', probability: null, decision: 'partial' } };
+  const keyruo = { ...base, id: 'keyruo', model: 'keyruo/gpt-6.3-astra', provider: 'keyruo', modelName: 'GPT-6.3 Astra · KeyRuo', providerName: 'KeyRuo', fingerprint: { prediction: 'gpt-6.3-astra', probability: 0.993, decision: 'scored' } };
+  const errRun = { ...base, id: 'casa', model: 'casa/gpt-6.3-astra', provider: 'casa', modelName: 'GPT-6.3 Astra · CASA', providerName: 'CASA', status: 'error', upstreamStatus: 401, error: 'HTTP 401' };
+
+  compare.update([linxi, fuli, fangzhou, keyruo, errRun]);
+  await compare.button.fire('click');
+  const titleText = () => ui.descendants(compare.root).find(el => el.className === 'batch-compare-title').textContent;
+  const rowById = id => ui.descendants(compare.root, 'tr').find(tr => tr.dataset.runId === id);
+  const badgeText = id => ui.descendants(rowById(id), 'span').find(el => el.className === 'batch-compare-badge')?.textContent;
+
+  assert.match(titleText(), /3 偏离目标\(gpt-6\.3-astra\)/);
+  assert.equal(rowById('keyruo').dataset.tone, 'success');
+  assert.equal(badgeText('keyruo'), '已完成');
+  assert.equal(rowById('linxi').dataset.tone, 'warning');
+  assert.equal(badgeText('linxi'), '候选偏离');
+  assert.equal(rowById('fuli').dataset.tone, 'warning');
+  assert.equal(badgeText('fuli'), '部分偏离');
+  assert.equal(rowById('fangzhou').dataset.tone, 'warning');
+  assert.equal(badgeText('fangzhou'), '部分偏离');
+
+  // Scenario 2: Even when 2+ SCORED runs downgrade to gpt-6.2-sol, KeyRuo matching gpt-6.3-astra remains the target baseline
+  const fuliScored = { ...fuli, fingerprint: { prediction: 'gpt-6.2-sol', probability: 0.999, decision: 'scored' } };
+  const fangzhouScored = { ...fangzhou, fingerprint: { prediction: 'gpt-6.2-sol', probability: 0.985, decision: 'scored' } };
+  compare.update([linxi, fuliScored, fangzhouScored, keyruo]);
+  assert.match(titleText(), /3 偏离目标\(gpt-6\.3-astra\)/);
+  assert.equal(rowById('keyruo').dataset.tone, 'success');
+  assert.equal(badgeText('keyruo'), '已完成');
+  assert.equal(badgeText('fuli'), '候选偏离');
+
+  // Scenario 3: Partial runs alone cannot establish a majority baseline (1 scored + 2 partial => no baseline)
+  const partialOnlyBaselines = fingerprintBaselines([linxi, fuli, fangzhou]);
+  assert.equal(partialOnlyBaselines.size, 0, 'partial runs must not vote to form a majority baseline');
+  compare.update([linxi, fuli, fangzhou]);
+  assert.equal(compare.button.textContent, '横向对比');
+  assert.equal(badgeText('linxi'), '已完成');
+  assert.equal(badgeText('fuli'), '部分结果');
+
+  // Scenario 4: A partial run matching the requested model establishes target baseline, stays green 部分结果, and flags downgraded scored runs
+  const keyruoPartial = { ...keyruo, fingerprint: { prediction: 'gpt-6.3-astra', probability: null, decision: 'partial' } };
+  compare.update([linxi, fuliScored, keyruoPartial]);
+  assert.match(titleText(), /2 偏离目标\(gpt-6\.3-astra\)/);
+  assert.equal(rowById('keyruo').dataset.tone, 'success');
+  assert.equal(badgeText('keyruo'), '部分结果');
+  assert.equal(rowById('linxi').dataset.tone, 'warning');
+  assert.equal(badgeText('linxi'), '候选偏离');
+  assert.equal(rowById('fuli').dataset.tone, 'warning');
+  assert.equal(badgeText('fuli'), '候选偏离');
+
+  // Scenario 5: Multi-model batch isolates baselines per requested model (claude-opus-5-5 is never flagged against gpt-6.3-astra)
+  const claudeRun = { ...base, id: 'claude', model: 'xingchi/claude-opus-5-5', provider: 'xingchi', modelName: 'Claude Opus 5.5 · 星驰', providerName: '星驰', fingerprint: { prediction: 'claude-opus-5.5', probability: 0.99, decision: 'scored' } };
+  const keyruo2 = { ...keyruo, id: 'keyruo2', model: 'omniai/gpt-6.3-astra', provider: 'omniai', modelName: 'GPT-6.3 Astra · OmniAi', providerName: 'OmniAi' };
+  compare.update([keyruo, keyruo2, claudeRun]);
+  assert.equal(compare.button.textContent, '横向对比');
+  assert.equal(rowById('claude').dataset.tone, 'success');
+  assert.equal(badgeText('claude'), '已完成');
+
+  // Scenario 6: Cross-decorator grouping merges relay-decorated model IDs with standard peers
+  const neonStd = { ...base, id: 'neon-std', model: 'any/gemini-4-neon', provider: 'any', modelName: 'Gemini 4 Neon · Any', providerName: 'Any', fingerprint: { prediction: 'gemini-4-neon', probability: 0.98, decision: 'scored' } };
+  const neonSeat = { ...base, id: 'neon-seat', model: 'ag-linux/gemini-4-neon1', provider: 'ag-linux', modelName: 'Gemini 4 Neon 1 · Ag-Linux', providerName: 'Ag-Linux', fingerprint: { prediction: 'gemini-4-neon', probability: 0.96, decision: 'scored' } };
+  const neonPrefixBad = { ...base, id: 'neon-bad', model: '77625/抗截断-gemini-4-neon', provider: '77625', modelName: '抗截断-gemini-4-neon · 77625', providerName: '77625', fingerprint: { prediction: 'gemini-3.5-flash', probability: 0.92, decision: 'scored' } };
+  compare.update([neonStd, neonSeat, neonPrefixBad]);
+  assert.match(titleText(), /1 偏离目标\(gemini-4-neon\)/);
+  assert.equal(rowById('neon-std').dataset.tone, 'success');
+  assert.equal(rowById('neon-seat').dataset.tone, 'success');
+  assert.equal(rowById('neon-bad').dataset.tone, 'warning');
+  assert.equal(badgeText('neon-bad'), '候选偏离');
+
+  // Scenario 7: All-downgraded batch uses installed reference bank catalog when sha256 matches, and skips retroactive judgment on older snapshots
+  activeBankInfo = { sha256: 'abc123', models: ['gpt-6.3-astra', 'gpt-6.2-sol'] };
+  const fuliBank = { ...fuliScored, bank: { sha256: 'abc123' } };
+  const linxiBank = { ...linxi, bank: { sha256: 'abc123' } };
+  compare.update([fuliBank, linxiBank, errRun]);
+  assert.match(titleText(), /2 偏离目标\(gpt-6\.3-astra\)/);
+  assert.equal(rowById('fuli').dataset.tone, 'warning');
+  assert.equal(badgeText('fuli'), '候选偏离');
+  assert.equal(rowById('linxi').dataset.tone, 'warning');
+  assert.equal(badgeText('linxi'), '候选偏离');
+
+  const fuliOldBank = { ...fuliScored, bank: { sha256: 'old999' } };
+  const linxiOldBank = { ...linxi, bank: { sha256: 'old999' } };
+  compare.update([fuliOldBank, linxiOldBank]);
+  assert.equal(compare.button.textContent, '横向对比');
+  assert.equal(rowById('fuli').dataset.tone, 'success');
+  assert.equal(badgeText('fuli'), '已完成');
 });
 
 test('batch-retest abnormal button lists error and cancelled runs and hides when none remain', async t => {
